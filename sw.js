@@ -1,4 +1,4 @@
-const key = 'ridgefire-v1';
+const key = 'ridgefire-v2';
 const root = new URL('./', self.location.href);
 const assets = ['./','./index.html','./style.css','./game.mjs','./physics.mjs','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png'].map(p => new URL(p,root).href);
 self.addEventListener('install', e => e.waitUntil(caches.open(key).then(cache => cache.addAll(assets))));

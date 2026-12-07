@@ -27,3 +27,15 @@ canvas{width:100%;height:auto;display:block;aspect-ratio:960/512}
 details{padding:11px 2px;color:var(--muted);font-size:12px;line-height:1.55}summary{cursor:pointer;width:max-content}details p{margin:7px 0 0;max-width:70ch}
 @media(max-width:640px){fieldset{grid-template-columns:1fr;gap:1px}.trigger{align-items:end}}
 @media(orientation:landscape) and (max-height:565px){main{max-width:680px}canvas{max-height:51dvh;object-fit:contain}h1{font-size:28px}header{margin-bottom:6px}}
+
+.drivebar{border-top:1px solid var(--line);margin-top:8px;padding-top:8px;display:flex;align-items:center;gap:10px}
+.drivebar>button{border-color:var(--active);color:var(--active);font-weight:800;letter-spacing:.07em;min-width:90px}
+#driveHint{font-size:clamp(11px,2.8vw,13px);color:var(--muted)}
+.drive-panel{display:grid;grid-template-columns:minmax(46px,1fr) minmax(44px,1.4fr) minmax(46px,1fr) minmax(73px,1.2fr);align-items:center;gap:6px;width:100%}
+.drive-panel[hidden]{display:none}
+.steer{touch-action:none;user-select:none;-webkit-user-select:none;font-size:19px;color:var(--active);min-height:49px}
+.steer.is-held{background:var(--active);color:#09151d}
+.drive-clock{min-width:0;text-align:center;color:var(--active);font-weight:800;font-size:13px}
+.drive-clock progress{display:block;accent-color:var(--active);width:100%;height:8px;margin-top:4px}
+#park{font-weight:bold;font-size:11px;white-space:nowrap}
+fieldset[hidden],.drivebar[hidden]{display:none}

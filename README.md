@@ -2,7 +2,7 @@
 A retro, two-player, pass-and-play artillery game. No dependencies, accounts, backend, or build step.
 
 ## Play
-Set angle and power, check the wind, and pass the device after each shot. HE makes a deep crater, Digger blasts a second pocket below the first, and Split breaks into three at the top of its arc. Digger and Split have two shots per player per round. Wind changes between turns. Knock out the other tank to win. Rematches keep score and alternate who starts; reopening the app starts a new session.
+Set angle and power, check the wind, and pass the device after each turn. You can also choose **DRIVE** instead of shooting: hold either direction (touch controls or Left/Right and A/D) for up to three seconds. **END TURN** stops the tracks early. Tanks can climb small steps, slow on uphill slopes, and slide or take damage after a steep drop. HE makes a deep crater, Digger blasts a second pocket below the first, and Split breaks into three at the top of its arc. Digger and Split have two shots per player per round. Wind changes between turns. Knock out the other tank to win. Rematches keep score and alternate who starts; reopening the app starts a new session.
 
 The terrain is a 2D cell grid. An explosion erases cells; ground disconnected from bedrock falls as slabs and settles into the map. Loose pieces bounce, and tanks can slide or take fall damage. This is an arcade simulation.
 

@@ -1,4 +1,5 @@
 export const W=960,H=512,C=4,N=W/C,M=H/C,G=218;
+export const DRIVE_SECONDS=3;
 export const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
 export const types={
   he:{name:'HE',radius:49,damage:75},
@@ -51,6 +52,54 @@ export class Arena{
     this.shots.push(this.launch(t));
     if(t.shell!=='he')t.ammo[t.shell]--;
     this.phase='shot';this.quiet=0;return true;
+  }
+  startDrive(){
+    if(this.phase!=='aim')return false;
+    this.phase='drive'; this.driveTime=DRIVE_SECONDS; this.driveDir=0; this.driveVx=0; this.quiet=0;
+    return true;
+  }
+  steer(dir){
+    if(this.phase==='drive')this.driveDir=Math.sign(dir);
+  }
+  endDrive(){
+    if(this.phase!=='drive')return false;
+    this.phase='rollout'; this.driveDir=0; this.quiet=0; return true;
+  }
+  driveTank(t,dt){
+    if(this.phase==='drive'){
+      this.driveTime=Math.max(0,this.driveTime-dt);
+      if(this.driveTime<1e-6)this.endDrive();
+    }
+    if(!t.hp){this.endDrive();this.driveVx=0;return;}
+    const dir=this.driveDir;
+    if(t.air){
+      this.driveVx*=Math.max(0,1-dt*.85);
+    }else{
+      const l=this.surface(t.x-9,t.y+4),r=this.surface(t.x+9,t.y+4);
+      const grade=Number.isFinite(l)&&Number.isFinite(r)?r-l:0;
+      // Soft climbs slow the tracks. Steep slopes pull the tank downhill.
+      const speed=clamp(90+dir*grade*1.9,38,105);
+      const slip=Math.abs(grade)>22?Math.sign(grade)*39:0;
+      const target=dir*speed+(this.phase==='drive'?slip:0);
+      const change=(dir?370:480)*dt;
+      this.driveVx+=clamp(target-this.driveVx,-change,change);
+    }
+    const vx=this.driveVx;
+    if(!vx)return;
+    const nx=clamp(t.x+vx*dt,-16,W+16), front=nx+Math.sign(vx)*12;
+    const other=this.tanks[1-t.i];
+    if(other.hp>0&&Math.abs(nx-other.x)<27&&Math.abs(nx-other.x)<Math.abs(t.x-other.x)&&Math.abs(t.y-other.y)<14){
+      this.driveVx=0;return;
+    }
+    if(this.solid(front,t.y)||this.solid(front,t.y+5)){
+      // The tracks can climb shallow steps, not crater walls or ceilings.
+      const top=this.surface(front,t.y-10), lift=t.y+8-top;
+      if(t.air||lift>11||this.solid(nx,t.y-19-lift)||this.solid(front,t.y-15-lift)){
+        this.driveVx=0;return;
+      }
+      if(lift>0)t.y-=lift;
+    }
+    t.x=nx;
   }
   blast(x,y,type,secondary=false){
     const {radius,damage}=types[type], rad=secondary?radius*.76:radius;
@@ -159,10 +208,13 @@ export class Arena{
       }
       return p.dy<H+32;
     });
+    if(this.phase==='drive'||this.phase==='rollout')this.driveTank(this.tanks[this.player],dt);
     for(const t of this.tanks){
       if(t.hp<=0)continue;
       const floor=dx=>this.surface(t.x+dx,t.y+4);
-      const l=floor(-9),r=floor(9),mid=floor(0),land=Math.min(mid,l+4,r+4)-8;
+      const driving=t.i===this.player&&(this.phase==='drive'||this.phase==='rollout');
+      const span=driving?12:9, cushion=driving?0:4;
+      const l=floor(-span),r=floor(span),mid=floor(0),land=Math.min(mid,l+cushion,r+cushion)-8;
       t.vy+=G*1.43*dt;
       const y=t.y+t.vy*dt;
       if(y>=land){
@@ -170,16 +222,17 @@ export class Arena{
         t.air=false;t.vy=0;t.y=land;
         if(Number.isFinite(l)&&Number.isFinite(r)){
           t.tilt=.75*t.tilt+.25*clamp(Math.atan2(r-l,18),-.61,.61);
-          if(this.phase==='shot'&&Math.abs(r-l)>18)t.x=clamp(t.x+Math.sign(r-l)*46*dt,-16,W+16);
-        }else if(this.phase==='shot'&&!Number.isFinite(mid)){
+          if((this.phase==='shot'||this.phase==='rollout')&&Math.abs(r-l)>18)t.x=clamp(t.x+Math.sign(r-l)*46*dt,-16,W+16);
+        }else if((this.phase==='shot'||this.phase==='rollout')&&!Number.isFinite(mid)){
           const slip=Number.isFinite(l)?1:Number.isFinite(r)?-1:0;
           t.x=clamp(t.x+slip*42*dt,-16,W+16);
         }
       }else{t.y=y;t.air=true;}
       if(t.y>H+32)t.hp=0;
     }
-    if(this.phase==='shot'){
-      if(this.shots.length||this.chunks.length||this.tanks.some(t=>t.hp>0&&t.air))this.quiet=0;
+    if(this.phase==='drive'&&!this.tanks[this.player].hp)this.endDrive();
+    if(this.phase==='shot'||this.phase==='rollout'){
+      if(this.shots.length||this.chunks.length||this.tanks.some(t=>t.hp>0&&t.air)||(this.phase==='rollout'&&Math.abs(this.driveVx)>1))this.quiet=0;
       else this.quiet+=dt;
       if(this.quiet>.66){
         if(this.tanks.some(t=>t.hp<=0)){this.phase='over';return;}

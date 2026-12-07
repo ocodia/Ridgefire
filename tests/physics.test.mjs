@@ -53,3 +53,52 @@ test('120 varied shots resolve without locking turns or producing invalid state'
     }
   }
 });
+
+function driveArena(profile=()=>296){
+  const a=new Arena(921);
+  a.ground.fill(0);
+  for(let x=0;x<N;x++){
+    for(let y=Math.ceil(profile(x*C)/C);y<M;y++)a.ground[y*N+x]=1;
+  }
+  a.tanks[0].x=180;a.tanks[1].x=800;
+  for(const t of a.tanks)t.y=a.surface(t.x)-8;
+  return a;
+}
+test('driving costs the whole turn, expires, and hands off without a shot',()=>{
+  const a=driveArena();
+  assert.equal(a.startDrive(),true);
+  assert.equal(a.startDrive(),false);
+  assert.equal(a.fire(),false);
+  a.steer(1);advance(a,2.5);
+  assert.equal(a.phase,'drive');
+  assert.ok(a.tanks[0].x>365);
+  advance(a,1.6);
+  assert.equal(a.phase,'aim');assert.equal(a.player,1);assert.equal(a.shots.length,0);
+  assert.equal(a.tanks[0].ammo.dig,2);
+});
+test('both directions move and ending early brakes, then gives up the turn',()=>{
+  const a=driveArena();
+  a.startDrive();a.steer(-1);advance(a,.55);assert.ok(a.tanks[0].x<150);
+  const leftmost=a.tanks[0].x;
+  a.steer(1);advance(a,.65);assert.ok(a.tanks[0].x>leftmost+8);
+  assert.equal(a.endDrive(),true);assert.equal(a.fire(),false);
+  advance(a,1.2);
+  assert.equal(a.player,1);assert.equal(a.phase,'aim');
+});
+test('a tank climbs a gradual slope but stops at a vertical face',()=>{
+  const a=driveArena(x=>x>=330?188:x>=200?296-(x-200)*.2:296);
+  a.startDrive();a.steer(1);advance(a,2.7);
+  assert.ok(a.tanks[0].x>265&&a.tanks[0].x<330);
+  assert.ok(a.tanks[0].y<275);
+});
+test('driving off a ledge causes a fall and damage before handing off',()=>{
+  const a=driveArena(x=>x<235?232:448);
+  a.startDrive();a.steer(1);advance(a,4.4);
+  assert.ok(a.tanks[0].y>420&&a.tanks[0].hp<100&&a.tanks[0].hp>0);
+  assert.equal(a.player,1);
+});
+test('driving into the void loses the round',()=>{
+  const a=driveArena(x=>x>=235&&x<=635?Infinity:296);
+  a.startDrive();a.steer(1);advance(a,5);
+  assert.equal(a.tanks[0].hp,0);assert.equal(a.phase,'over');
+});

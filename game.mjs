@@ -91,7 +91,7 @@ function paint(now){
     }
     ctx.globalAlpha=1;
   }
-  for(const p of a.tanks)tank(p,p===t&&a.phase==='aim');
+  for(const p of a.tanks)tank(p,p===t&&(a.phase==='aim'||a.phase==='drive'));
   for(const b of trails){ctx.globalAlpha=b.life/.38;ctx.fillStyle='#ffd48d';ctx.fillRect(b.x,b.y,3,3);}
   ctx.globalAlpha=1;
   for(const s of a.shots){ctx.fillStyle='#ffb470';ctx.fillRect(s.x-4,s.y-4,8,8);ctx.fillStyle='#fff4d1';ctx.fillRect(s.x-2,s.y-2,4,4);}
@@ -121,6 +121,10 @@ function controls(){
   $('shell').value=t.shell;
 }
 function hud(){
+  if(arena.phase==='drive'){
+    const next=arena.driveTime.toFixed(1)+'s';
+    if($('driveTime').textContent!==next){$('driveTime').textContent=next;$('driveGauge').value=arena.driveTime;}
+  }
   for(const t of arena.tanks){const i=t.i+1,n=$('num'+i);if(n.value!==String(t.hp)){$('hp'+i).value=t.hp;n.value=t.hp;}const score=$('wins'+i),v=wins[t.i]?'·'+wins[t.i]:'';if(score.textContent!==v)score.textContent=v;}
   if(arena.phase===prevPhase&&arena.player===prevPlayer)return;
   prevPhase=arena.phase;prevPlayer=arena.player;
@@ -128,10 +132,19 @@ function hud(){
   document.documentElement.style.setProperty('--active',colour);
   $('wind').textContent=w?'WIND '+(w<0?'←':'→')+' '+Math.abs(w):'WIND · CALM';
   $('wind').ariaLabel=w?'Wind '+Math.abs(w)+' of 7, blowing '+(w<0?'left':'right'):'Wind calm';
-  $('controls').disabled=arena.phase!=='aim';
+  const driving=arena.phase==='drive',aiming=arena.phase==='aim';
+  $('controls').disabled=!aiming;$('controls').hidden=driving;
+  $('drive').hidden=!aiming;$('driveHint').hidden=!aiming;
+  $('drivePanel').hidden=!driving;$('drive').closest('.drivebar').hidden=!driving&&!aiming;
+  clearSteering();
   if(arena.phase==='aim'){
     controls();$('turn').textContent='Player '+(arena.player+1)+' to aim';$('tip').textContent='Pass the phone to P'+(arena.player+1)+'.';
     $('result').hidden=true;
+  }else if(driving){
+    $('turn').textContent='Player '+(arena.player+1)+' driving';$('tip').textContent='Hold a direction. Watch the drop.';
+    $('driveLeft').focus({preventScroll:true});
+  }else if(arena.phase==='rollout'){
+    $('turn').textContent='Drive ended';$('tip').textContent='Waiting for the tank to settle…';
   }else if(arena.phase==='shot'){
     $('turn').textContent='Shot away';$('tip').textContent='Waiting for the dust to settle…';
   }else{
@@ -151,6 +164,39 @@ $('power').addEventListener('input',e=>{arena.tanks[arena.player].power=Number(e
 $('shell').addEventListener('change',e=>arena.tanks[arena.player].shell=e.target.value);
 function fire(){if(arena.fire()){hud();beep(178,.28,.06,'sawtooth',52);}}
 $('fire').addEventListener('click',fire);
+let held=new Map(),tapTimer;
+function applySteering(){
+  const d=[...held.values()].at(-1)??0;
+  arena.steer(d);
+  $('driveLeft').classList.toggle('is-held',d<0);$('driveRight').classList.toggle('is-held',d>0);
+}
+function clearSteering(){held.clear();clearTimeout(tapTimer);applySteering();}
+function steering(key,dir){
+  if(dir)held.set(key,dir);else held.delete(key);
+  applySteering();
+}
+$('drive').addEventListener('click',()=>{if(arena.startDrive())hud();});
+$('park').addEventListener('click',()=>{if(arena.endDrive())hud();});
+for(const [id,d] of [['driveLeft',-1],['driveRight',1]]){
+  const b=$(id), key=e=>'pointer-'+e.pointerId;
+  b.addEventListener('pointerdown',e=>{
+    if(arena.phase!=='drive'||e.button!==0)return;
+    b.setPointerCapture(e.pointerId);steering(key(e),d);
+  });
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])
+    b.addEventListener(type,e=>steering(key(e),0));
+  b.addEventListener('contextmenu',e=>e.preventDefault());
+  b.addEventListener('click',e=>{
+    // Enter, Space and assistive technology can nudge without a held pointer.
+    if(e.detail!==0||arena.phase!=='drive')return;
+    clearTimeout(tapTimer);steering('tap',d);
+    tapTimer=setTimeout(()=>steering('tap',0),180);
+  });
+}
+const directions={ArrowLeft:-1,ArrowRight:1,KeyA:-1,KeyD:1};
+window.addEventListener('blur',clearSteering);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearSteering();});
+document.addEventListener('keyup',e=>{if(directions[e.code])steering(e.code,0);});
 $('reset').addEventListener('click',()=>reset());
 $('again').addEventListener('click',()=>{starter=1-starter;reset();$('angle').focus({preventScroll:true});});
 $('sound').addEventListener('click',async()=>{
@@ -160,6 +206,9 @@ $('sound').addEventListener('click',async()=>{
   if(sound){try{audio??=new Audio();await audio.resume();beep(480,.13,.045);}catch{sound=false;$('sound').ariaPressed='false';$('sound').textContent='Sound off';}}
 });
 document.addEventListener('keydown',e=>{
+  if(arena.phase==='drive'&&directions[e.code]){
+    e.preventDefault();if(!e.repeat)steering(e.code,directions[e.code]);return;
+  }
   if(!e.repeat&&e.code==='Space'&&!e.target.closest('button,input,select,summary,textarea,a')){e.preventDefault();fire();}
 });
 reset(Math.floor(Math.random()*0xffffffff));
