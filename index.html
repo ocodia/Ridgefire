@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b121b">
+<meta name="description" content="A pocket-sized, two-player artillery arcade game with collapsing terrain.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Ridgefire</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./game.mjs"></script>
+</head>
+<body>
+<main>
+  <header><div><p class="kicker">LOCAL TWO-PLAYER ARCADE</p><h1>RIDGE<span>FIRE</span></h1></div>
+  <div class="actions"><button id="sound" type="button" aria-pressed="false">Sound off</button><button id="reset" type="button">New map</button></div></header>
+  <section class="machine" aria-label="Game">
+    <div class="scoreboard">
+      <div class="tank-score p1"><b>P1 <span id="wins1"></span></b><meter id="hp1" min="0" max="100" value="100" aria-label="Player 1 health"></meter><output id="num1">100</output></div>
+      <div id="wind" aria-label="Wind">WIND —</div>
+      <div class="tank-score p2"><b>P2 <span id="wins2"></span></b><meter id="hp2" min="0" max="100" value="100" aria-label="Player 2 health"></meter><output id="num2">100</output></div>
+    </div>
+    <div class="display"><canvas id="field" width="960" height="512" role="img" aria-label="Side-on battlefield with two tanks on destructible terrain"></canvas>
+    <div id="result" hidden><p>ROUND OVER</p><strong id="winner"></strong><button id="again" type="button">Rematch</button></div></div>
+    <div class="readout"><strong id="turn" aria-live="polite">Player 1</strong><span id="tip">Pass the phone after each shot.</span></div>
+  </section>
+  <section class="controls" aria-label="Shot controls">
+    <fieldset id="controls">
+      <div class="sliders">
+        <label for="angle"><span>ANGLE <output id="angleValue">55°</output></span><input id="angle" type="range" min="5" max="175" value="55"></label>
+        <label for="power"><span>POWER <output id="powerValue">68%</output></span><input id="power" type="range" min="15" max="100" value="68"></label>
+      </div>
+      <div class="trigger"><label for="shell"><span>ROUND TYPE</span><select id="shell"></select></label><button id="fire" type="button">FIRE</button></div>
+    </fieldset>
+  </section>
+  <details><summary>How to play</summary><p>Take turns on the same device. Set angle and power, check which way the wind is blowing, then fire. 0° points towards your opponent, 90° straight up. The dots show only the start of your shot. Use HE for a crater, Digger to undermine the ground, or Split to scatter three smaller blasts. Take out the other tank or drop it into the void. On a keyboard, use the sliders or press Space to fire when no control has focus.</p></details>
+</main>
+</body>
+</html>

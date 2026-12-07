@@ -1,0 +1,29 @@
+:root{color-scheme:dark;--bg:#0b121b;--panel:#131e29;--line:#2a4350;--ink:#ecf6f8;--muted:#a8bbca;--teal:#65f1da;--rose:#ff91ae;--active:var(--teal);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--bg);color:var(--ink)}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 50% 0,#1d2d40 0,transparent 60%);min-height:100dvh}
+main{width:min(100%,920px);margin:auto;padding:max(14px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+header,.actions,.readout,.scoreboard,.tank-score,.trigger{display:flex;align-items:center}
+header{justify-content:space-between;gap:7px;margin-bottom:12px}
+.kicker{font-size:clamp(8px,2.25vw,11px);letter-spacing:.12em;color:var(--muted);margin:0 0 4px;font-weight:700}
+h1{font-size:clamp(28px,7.8vw,57px);letter-spacing:-.085em;line-height:.92;margin:0}h1 span{color:var(--teal)}
+.actions{gap:5px}
+button,select{font:inherit;border:1px solid var(--line);background:#182634;color:var(--ink);border-radius:8px;min-height:44px;padding:8px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #fff1a6;outline-offset:2px}
+button:disabled,select:disabled{cursor:default}
+.actions button{font-size:clamp(10px,2.5vw,13px);white-space:nowrap}
+.machine,.controls{border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}
+.scoreboard{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;padding:7px 9px;min-height:39px;font-size:clamp(10px,2.5vw,14px)}
+.tank-score{gap:5px;min-width:0}.tank-score b{white-space:nowrap}.tank-score b span{opacity:.75}.p1{color:var(--teal)}.p2{color:var(--rose)}.p2 b{order:2}.p2 output{order:-1}
+meter{min-width:12px;flex:1;width:100%;height:9px;background:#2a3946;border-radius:3px;border:0}
+meter::-webkit-meter-bar{background:#2a3946;border:0;border-radius:3px}meter::-webkit-meter-optimum-value{background:currentColor;border-radius:3px}meter::-moz-meter-bar{background:currentColor}
+#wind{white-space:nowrap;color:#ffe3a2;font-weight:700}
+.display{position:relative;background:#101b28}
+canvas{width:100%;height:auto;display:block;aspect-ratio:960/512}
+.readout{min-height:40px;gap:8px;padding:6px 10px;justify-content:space-between}.readout strong{color:var(--active);white-space:nowrap;font-size:clamp(11px,3.2vw,15px)}.readout span{color:var(--muted);font-size:clamp(10px,2.7vw,13px);text-align:right}
+.controls{margin-top:8px;padding:9px 10px 10px}fieldset{border:0;padding:0;margin:0;min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:15px}fieldset:disabled{opacity:.64}
+.sliders{display:grid;grid-template-columns:1fr 1fr;gap:12px}.sliders label,.trigger label{display:grid;min-width:0;align-content:space-between}.sliders label span{display:flex;justify-content:space-between;gap:3px}.controls label span{font-size:11px;font-weight:bold;color:var(--muted)}.sliders output{color:var(--active);font-size:13px}.sliders input{accent-color:var(--active);width:100%;min-height:44px;margin:0;cursor:pointer}
+.trigger{gap:9px;align-items:end}.trigger label{flex:1;gap:5px}.trigger select{width:100%;font-size:13px;padding:6px}.trigger button,#again{background:var(--active);border-color:transparent;color:#09151d;font-weight:900}.trigger button{flex:1.25;min-width:90px;font-size:16px;min-height:49px;letter-spacing:.06em}
+#result{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:8px;background:#08111cd9;text-align:center}#result[hidden]{display:none}#result p{margin:0;font-size:11px;letter-spacing:.16em;color:var(--muted)}#winner{font-size:clamp(25px,7vw,56px);color:var(--active)}
+details{padding:11px 2px;color:var(--muted);font-size:12px;line-height:1.55}summary{cursor:pointer;width:max-content}details p{margin:7px 0 0;max-width:70ch}
+@media(max-width:640px){fieldset{grid-template-columns:1fr;gap:1px}.trigger{align-items:end}}
+@media(orientation:landscape) and (max-height:565px){main{max-width:680px}canvas{max-height:51dvh;object-fit:contain}h1{font-size:28px}header{margin-bottom:6px}}
