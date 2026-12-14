@@ -1,5 +1,5 @@
 import {Water} from './water.mjs';
-export const W=1272,H=512,C=4,N=W/C,M=H/C,G=218;
+export const W=2040,H=512,C=4,N=W/C,M=H/C,G=218;
 export const DRIVE_SECONDS=30;
 export const DROWN_RATE=4;
 export const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
@@ -67,7 +67,7 @@ export class Arena{
       }
       for(let j=Math.floor(y/C);j<M;j++)this.ground[j*N+x]=1;
     }
-    if(water){
+    if(water&&!squads){
       const count=r()<.51?1:2;
       for(let k=0;k<count;k++){
         const cx=count===1?W/2+(r()-.5)*120:W/2-139+k*278+(r()-.5)*40;
@@ -86,13 +86,14 @@ export class Arena{
     }
     this.squads=squads;
     this.bullets=[];this.burstQueue=[];this.surfaceWear=new Map();this.shotSerial=0;this.turnCursor=[0,0];
-    if(squads){this.buildSquadMap();this.player=starter;}
+    const squadStarts=squads?this.buildSquadMap(seed,water):null;
+    if(squads)this.player=starter;
     this.water.finish();
     const loadouts=[{dig:2,split:2,grenade:4,rocket:3},{dig:2,split:2,grenade:4,rocket:3}];
-    const starts=squads?[[146,322,219,397,467],[1126,1009,1055,916,786]]:spawns.map(x=>[x]);
+    const starts=squadStarts??spawns.map(x=>[x]);
     this.tanks=starts.flatMap((xs,i)=>xs.map((x,slot)=>{
       const kind=!squads||slot<2?'tank':'infantry',foot=kind==='tank'?8:2;
-      return {x,y:this.surface(x,squads?270:0)-foot,vy:0,hp:kind==='tank'?100:60,
+      return {x,y:this.surface(x)-foot,vy:0,hp:kind==='tank'?100:60,
         i,slot,id:i*5+slot,kind,foot,wet:false,submerged:false,drown:0,bubbleClock:0,tread:0,rideY:null,
         angle:kind==='tank'?54:32,power:kind==='tank'?68:56,shell:kind==='tank'?'he':'rifle',
         ammo:loadouts[i],air:false,tilt:0};
@@ -130,30 +131,69 @@ export class Arena{
     }
     this.player=1-this.player;this.wind=this.nextWind(this.wind);this.phase='aim';
   }
-  buildSquadMap(){
-    this.ground.fill(0);this.water.seedAreas.length=0;
-    const banks=[[0,346],[130,322],[240,312],[305,308],[370,322],[480,350],[512,368],[548,412],
-      [586,438],[665,438],[722,390],[760,344],[810,324],[856,324],[990,324],[1040,321],[1150,310],[1272,336]];
-    let j=0;
-    for(let x=0;x<N;x++){
-      const px=x*C;
-      while(px>banks[j+1][0])j++;
-      const [a,b]=banks[j],[c,d]=banks[j+1],y=b+(d-b)*(px-a)/(c-a);
-      for(let row=Math.ceil(y/C);row<M;row++)this.ground[row*N+x]=1;
+  buildSquadMap(seed,water){
+    const r=seeded(seed^0xd23fe6ab), snap=x=>Math.round(x/C)*C;
+    const range=(lo,hi)=>snap(lo+r()*(hi-lo));
+    const centre=range(W*.445,W*.555),half=range(156,188),level=range(366,394);
+    const left=centre-half,right=centre+half,shore=level-range(20,32);
+    const floor=level+range(48,64);
+    const heights=new Float32Array(N);
+    const anchors=Array.from({length:18},()=>range(278,358));
+    for(let col=0;col<N;col++){
+      const x=col*C,u=x/W*(anchors.length-1),i=Math.floor(u),f=u-i;
+      let h=anchors[i]+(anchors[i+1]-anchors[i])*f*f*(3-2*f);
+      const q=Math.abs(x-centre)/half;
+      if(q<1.58){
+        const basin=shore+(floor-shore)*Math.max(0,1-q*q)**.8;
+        const blend=clamp((1.58-q)/.58,0,1);
+        h+= (basin-h)*blend;
+      }
+      heights[col]=snap(h);
     }
-    this.water.pool(135,183,94);
+    const spans=[left,right],dir=[-1,1];
+    const starts=spans.map((edge,i)=>[range(500,550),range(212,236),range(416,444),range(176,204),range(76,104)].map(d=>edge+dir[i]*d));
+    const lots=spans.map((edge,i)=>{
+      const x=edge+dir[i]*range(310,332),w=range(104,132);
+      return {x,w,floor:heights[x/C],storeys:r()<.57?2:1};
+    });
+    const blendPad=(x,left,right,y)=>{
+      const edge=x<left?left-x:x>right?x-right:0;
+      if(edge<32){const k=x/C;heights[k]=snap(y+(heights[k]-y)*edge/32);}
+    };
+    const pads=starts.flat().map(x=>({x,y:heights[x/C]}));
+    for(let col=0;col<N;col++){
+      const x=col*C;
+      for(const pad of pads)blendPad(x,pad.x-12,pad.x+12,pad.y);
+      for(const lot of lots)blendPad(x,lot.x-lot.w/2,lot.x+lot.w/2,lot.floor);
+      for(let y=heights[col]/C;y<M;y++)this.ground[y*N+col]=1;
+      for(let y=0;y<heights[col]/C;y++)this.ground[y*N+col]=0;
+    }
+    if(water)this.water.pool(left/C,right/C,level/C);
     const rect=(x,y,w,h,material)=>{
       for(let yy=y/C;yy<(y+h)/C;yy++)for(let xx=x/C;xx<(x+w)/C;xx++)
         this.ground[yy*N+xx]=material;
     };
-    // Two lower doorways, a supported upper floor, roof and brittle window panes.
-    rect(840,228,152,8,3);rect(840,268,152,4,3);
-    rect(840,236,8,64,2);rect(984,236,8,8,2);
-    rect(888,272,8,52,2);rect(936,272,8,52,2);
-    rect(864,236,4,32,2);
-    rect(868,256,68,4,6);rect(888,236,8,16,2);rect(936,236,8,12,2);
-    rect(516,352,228,4,4);rect(516,356,8,24,4);rect(736,356,8,24,4);
-    rect(624,356,8,84,4);
+    const deck=shore-range(28,40);
+    for(const x of [left-16,centre,right+8]){
+      const base=Math.max(...Array.from(heights.slice(x/C,(x+8)/C)));
+      rect(x,deck+4,8,base-deck-4,4);
+    }
+    rect(left-20,deck,right-left+44,4,4);
+    for(const {x,w,floor,storeys} of lots){
+      const x0=snap(x-w/2), roof=floor-storeys*52;
+      rect(x0,roof,w,4,3);
+      for(const f of [x0+20,x0+w-28])
+        rect(f,floor-48,8,48,2);
+      if(storeys===2){
+        rect(x0,floor-52,w,4,3);
+        rect(x0,roof+4,8,48,2);rect(x0+w-8,roof+4,8,48,2);
+        rect(x0+28,roof+24,w-56,4,6);
+      }else{
+        rect(x0,roof+4,8,16,2);rect(x0+w-8,roof+4,8,16,2);
+        rect(x0+32,roof+20,w-64,4,6);
+      }
+    }
+    return starts;
   }
   material(x,y){return this.solid(x,y)?this.ground[Math.floor(y/C)*N+Math.floor(x/C)]:0;}
   hitUnit(x,y,s){

@@ -5,6 +5,49 @@ import {WATER_WIDTH,WATER_HEIGHT} from './water.mjs';
 import {Arena,W,H,C,N,M,G,DRIVE_SECONDS,tankTrackPose,types,seeded,clamp} from './physics.mjs';
 const $=id=>document.getElementById(id);
 const canvas=$('field'),ctx=canvas.getContext('2d',{alpha:false});
+const viewW=canvas.width,maxPan=W-viewW,pan=$('pan'),focusUnit=$('focusUnit');
+pan.max=maxPan;
+let cameraX=0,autoCamera=true,drag=null;
+const centreOn=x=>clamp(x-viewW/2,0,maxPan);
+function setCamera(x){
+  cameraX=clamp(x,0,maxPan);
+  const px=Math.round(cameraX);
+  if(Number(pan.value)!==px)pan.value=px;
+}
+function followCamera(){
+  autoCamera=true;
+  focusUnit.setAttribute('aria-pressed','true');
+}
+function manualCamera(){
+  autoCamera=false;
+  focusUnit.setAttribute('aria-pressed','false');
+}
+function cameraStep(dt){
+  if(!autoCamera)return;
+  const current=arena.activeUnit;
+  const action=arena.phase==='shot'?(arena.shots[0]??arena.bullets[0]??arena.flashes.at(-1)):null;
+  if(arena.phase==='shot'&&!action)return;
+  const target=centreOn(action?.x??current.x);
+  setCamera(reduced.matches?target:cameraX+(target-cameraX)*(1-Math.exp(-dt*10)));
+}
+pan.addEventListener('input',()=>{manualCamera();setCamera(Number(pan.value));});
+focusUnit.addEventListener('click',()=>{followCamera();setCamera(centreOn(arena.activeUnit.x));});
+canvas.addEventListener('pointerdown',e=>{
+  if(e.button!==0||drag)return;
+  drag={id:e.pointerId,start:e.clientX,x:cameraX};
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove',e=>{
+  if(drag?.id!==e.pointerId)return;
+  const dx=e.clientX-drag.start;
+  if(Math.abs(dx)<4&&!canvas.classList.contains('dragging'))return;
+  const rect=canvas.getBoundingClientRect(),scale=Math.min(rect.width/viewW,rect.height/H);
+  if(!scale)return;
+  manualCamera();canvas.classList.add('dragging');
+  setCamera(drag.x-dx/scale);
+});
+for(const type of ['pointerup','pointercancel','lostpointercapture'])
+  canvas.addEventListener(type,e=>{if(drag?.id===e.pointerId){drag=null;canvas.classList.remove('dragging');}});
 const terrain=document.createElement('canvas'), backdrop=document.createElement('canvas');
 for(const c of [terrain,backdrop]){c.width=W;c.height=H;}
 const liquid=document.createElement('canvas');
@@ -189,8 +232,12 @@ function readyBeacon(t,now){
 }
 function paint(now){
   if(rev!==arena.terrainRev){drawTerrain();rev=arena.terrainRev;}
+  const camera=Math.round(cameraX),parallax=Math.round(camera*.72);
+  ctx.save();ctx.translate(-parallax,0);
   ctx.drawImage(backdrop,0,0);
   highSky.paint(ctx);
+  ctx.restore();
+  ctx.save();ctx.translate(-camera,0);
   paintWater(arena);
   ctx.drawImage(terrain,0,0);
   for(const b of arena.chunks)for(const [x,y,mat] of b.cells){ctx.fillStyle=materialColours[mat]??'#447583';ctx.fillRect(x,y+b.dy,C,C);}
@@ -257,6 +304,7 @@ function paint(now){
     if(!reduced.matches&&progress<.45){ctx.fillStyle='rgba(255,186,96,'+(.32*(1-progress/.45))+')';ctx.fill();}
     ctx.strokeStyle='rgba(255,220,151,'+(1-progress)+')';ctx.lineWidth=2;ctx.stroke();
   }
+  ctx.restore();
 }
 function beep(freq,duration,vol,style='triangle',end=freq/2){
   if(!sound||!audio||audio.state!=='running')return;
@@ -283,7 +331,7 @@ function roster(){
       const node=document.createElement('button');node.type='button';node.className='unit-chip';
       node.dataset.unit=t.id;
       const name=document.createElement('span');name.className='unit-name';name.textContent=unitLabel(t);node.append(name);
-      node.addEventListener('click',()=>{if(arena.selectUnit(t.id))hud();});
+      node.addEventListener('click',()=>{if(arena.selectUnit(t.id)){followCamera();hud();}});
       return node;
     }));
   }
@@ -311,6 +359,7 @@ function hud(){
   }
   const newPhase=arena.phase!==prevPhase||arena.player!==prevPlayer;
   if(!newPhase&&t.id===prevUnit)return;
+  if(arena.player!==prevPlayer||running&&newPhase)followCamera();
   prevPhase=arena.phase;prevPlayer=arena.player;prevUnit=t.id;
   document.documentElement.style.setProperty('--active',colours[arena.player]);
   for(let i=0;i<2;i++)$('wins'+(i+1)).textContent=wins[i]?'·'+wins[i]:'';
@@ -342,8 +391,8 @@ function hud(){
     beep(380,.38,.055,'triangle',695);
   }
 }
-function reset(next=seed+1){
-  seed=next>>>0;arena=new Arena(seed,{squads:true,starter});roster();rev=-1;wetRev=-1;prevPhase='';prevPlayer=-1;atmosphere=new Atmosphere(seed,arena.wind);highSky=new Sky(seed,arena.wind);rain=new Rain(seed);drawBackdrop();hud();
+function reset(next=crypto.getRandomValues(new Uint32Array(1))[0]){
+  seed=next>>>0;arena=new Arena(seed,{squads:true,starter});followCamera();setCamera(centreOn(arena.activeUnit.x));roster();rev=-1;wetRev=-1;prevPhase='';prevPlayer=-1;atmosphere=new Atmosphere(seed,arena.wind);highSky=new Sky(seed,arena.wind);rain=new Rain(seed);drawBackdrop();hud();
 }
 $('angle').addEventListener('input',e=>{arena.activeUnit.angle=Number(e.target.value);$('angleValue').value=e.target.value+'°';});
 $('power').addEventListener('input',e=>{arena.activeUnit.power=Number(e.target.value);$('powerValue').value=e.target.value+'%';});
@@ -417,7 +466,7 @@ const replay=new URLSearchParams(location.search).get('seed');
 reset(replay!==null&&/^\d{1,10}$/.test(replay)?Number(replay):Math.floor(Math.random()*0xffffffff));
 let then=performance.now(),acc=0,airClock=0,rainClock=0;
 function loop(now){
-  acc=Math.min(.09,acc+(now-then)/1000);then=now;
+  const dt=Math.min(.09,(now-then)/1000);acc=Math.min(.09,acc+dt);then=now;
   while(acc>=1/120){
     if(++rainClock%2===0&&arena.phase!=='over')rain.step(arena,1/60);
     const original=new Set(arena.flashes),serial=arena.shotSerial;arena.step(1/120);
@@ -429,7 +478,7 @@ function loop(now){
     }
     acc-=1/120;
   }
-  paint(now);hud();requestAnimationFrame(loop);
+  cameraStep(dt);paint(now);hud();requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol))

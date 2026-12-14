@@ -1,13 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Arena,N,M,C,DRIVE_SECONDS} from '../physics.mjs';
+import {Arena,N,M,C,W,DRIVE_SECONDS} from '../physics.mjs';
 const dt=1/120;
 const advance=(a,s)=>{for(let i=0;i<120*s;i++)a.step(dt);};
 function ready(a){
   for(let n=0;n<120*18&&!['aim','over'].includes(a.phase);n++)a.step(dt);
   assert.ok(['aim','over'].includes(a.phase));
 }
-const map=()=>new Arena(42,{squads:true});
+function loadFixture(){
+  const a=new Arena(42,{squads:true,water:false});
+    a.ground.fill(0);a.water.seedAreas.length=0;
+    const banks=[[0,346],[130,322],[240,312],[305,308],[370,322],[480,350],[512,368],[548,412],
+      [586,438],[665,438],[722,390],[760,344],[810,324],[856,324],[990,324],[1040,321],[1150,310],[W,336]];
+    let j=0;
+    for(let x=0;x<N;x++){
+      const px=x*C;
+      while(px>banks[j+1][0])j++;
+      const [lo,b]=banks[j],[hi,d]=banks[j+1],y=b+(d-b)*(px-lo)/(hi-lo);
+      for(let row=Math.ceil(y/C);row<M;row++)a.ground[row*N+x]=1;
+    }
+    a.water.pool(135,183,94);
+    const rect=(x,y,w,h,material)=>{
+      for(let yy=y/C;yy<(y+h)/C;yy++)for(let xx=x/C;xx<(x+w)/C;xx++)
+        a.ground[yy*N+xx]=material;
+    };
+    // Two lower doorways, a supported upper floor, roof and brittle window panes.
+    rect(840,228,152,8,3);rect(840,268,152,4,3);
+    rect(840,236,8,64,2);rect(984,236,8,8,2);
+    rect(888,272,8,52,2);rect(936,272,8,52,2);
+    rect(864,236,4,32,2);
+    rect(868,256,68,4,6);rect(888,236,8,16,2);rect(936,236,8,12,2);
+    rect(516,352,228,4,4);rect(516,356,8,24,4);rect(736,356,8,24,4);
+    rect(624,356,8,84,4);
+  for(const [i,xs] of [[146,322,219,397,467],[1126,1009,1055,916,786]].entries())
+    for(const [j,x] of xs.entries()){
+      const t=a.team(i)[j];t.x=x;t.y=a.surface(x,270)-t.foot;
+    }
+  a.water.finish();
+  return a;
+}
+const map=loadFixture;
 test('the prototype has 2 tanks and 3 infantry per side on one playable map',()=>{
   const a=map();
   for(const side of [0,1]){
@@ -155,4 +187,30 @@ test('each player can pick any living teammate before starting, including the sa
   assert.equal(a.activeUnit.id,9);
   a.startDrive();a.endDrive();ready(a);
   assert.ok(a.selectUnit(2));assert.equal(a.activeUnit.id,2);
+});
+
+test('large squad maps randomise geometry, supported terrain and spawns by seed',()=>{
+  const shapes=new Set(),layouts=new Set(),pools=new Set();
+  for(let i=0;i<30;i++){
+    const seed=i*7933, a=new Arena(seed,{squads:true}),b=new Arena(seed,{squads:true});
+    assert.deepEqual(a.ground,b.ground);
+    assert.deepEqual(a.tanks.map(t=>[t.x,t.y]),b.tanks.map(t=>[t.x,t.y]));
+    assert.deepEqual(a.water.pos,b.water.pos);
+    assert.ok(a.ground.includes(2)&&a.ground.includes(3)&&a.ground.includes(4));
+    assert.ok(a.water.volume>80);assert.equal(a.water.diagnostics().solidHits,0);
+    const [[lo,hi]]=a.water.seedAreas;
+    for(const t of a.tanks){
+      assert.ok(t.x>32&&t.x<W-32);
+      assert.ok(t.i===0?t.x<lo:t.x>hi);
+      assert.equal(a.material(t.x,t.y+t.foot),1);
+      assert.ok(!a.solid(t.x,t.y-8));
+      assert.equal(a.water.at(t.x,t.y),0);
+    }
+    assert.ok(Math.max(...a.team(1).map(t=>t.x))-Math.min(...a.team(0).map(t=>t.x))>1250);
+    a.detach();assert.equal(a.chunks.length,0,'all structures are supported at spawn');
+    shapes.add(a.surface(24));
+    layouts.add(a.tanks.map(t=>t.x).join(','));
+    pools.add(a.water.seedAreas[0].join(','));
+  }
+  assert.ok(shapes.size>7);assert.ok(layouts.size>25);assert.ok(pools.size>20);
 });

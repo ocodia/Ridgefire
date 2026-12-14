@@ -14,7 +14,7 @@ meter{min-width:12px;flex:1;width:100%;height:9px;background:#2a3946;border-radi
 meter::-webkit-meter-bar{background:#2a3946;border:0;border-radius:3px}meter::-webkit-meter-optimum-value{background:currentColor;border-radius:3px}meter::-moz-meter-bar{background:currentColor}
 #wind{white-space:nowrap;color:#ffe3a2;font-weight:700}
 .display{position:relative;min-width:0;min-height:0;overflow:hidden;background:linear-gradient(#0d1728,#101b28 45%,#101c24)}
-canvas{display:block;width:100%;height:100%;object-fit:contain;object-position:center;aspect-ratio:1272/512}
+canvas{display:block;width:100%;height:100%;object-fit:contain;object-position:center;aspect-ratio:1104/512}
 .readout{min-height:40px;gap:8px;padding:6px 10px;justify-content:space-between}.readout strong{color:var(--active);white-space:nowrap;font-size:clamp(11px,3.2vw,15px)}.readout span{color:var(--muted);font-size:clamp(10px,2.7vw,13px);text-align:right}
 /* One centreline and one target height across the entire control deck. */
 .controls{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding:6px 12px;min-height:57px}
@@ -96,3 +96,9 @@ fieldset[hidden],.drivebar[hidden]{display:none}
  .controls:has(#drivePanel:not([hidden])) fieldset{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(120px,144px) minmax(62px,102px)}
 }
 .round-chip select{padding-inline-start:28px}
+
+#field{cursor:grab;touch-action:none}
+#field.dragging{cursor:grabbing}
+.camera{position:absolute;top:5px;right:8px;display:flex;align-items:center;gap:7px;border:1px solid #384d5e;border-radius:6px;background:#101c29ee;padding:2px 5px 2px 8px;color:var(--muted);font-size:10px}
+.camera input{width:clamp(64px,14vw,160px);accent-color:var(--active);cursor:ew-resize}
+.camera button{min-height:29px;padding:3px 6px;font-size:11px}

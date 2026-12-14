@@ -1,7 +1,7 @@
 // Keep the original Sloshbox cell size; extend the grid sideways for Waterline.
 export const METRES_PER_CELL=.025;
 export const EARTH_GRAVITY=9.81;
-export const GRID_WIDTH=212,GRID_HEIGHT=94;
+export const GRID_WIDTH=340,GRID_HEIGHT=94;
 export const TANK_WIDTH_METRES=GRID_WIDTH*METRES_PER_CELL;
 export const GRAVITY_CELLS=EARTH_GRAVITY/METRES_PER_CELL;
 export const PHYSICAL_STEP=1/60;

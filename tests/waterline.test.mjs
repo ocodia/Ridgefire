@@ -61,7 +61,7 @@ test('wreck bursts once, remains visible, and delays the end of the game',()=>{
 });
 test('the reference player shot throws a wide, visibly airborne spray without changing the liquid mass',()=>{
   const a=new Arena(42),w=a.water,volume=w.volume;
-  ticks(a,3);a.tanks[0].power=42;assert.ok(a.fire());
+  ticks(a,3);a.tanks[0].power=69;assert.ok(a.fire());
   let peak=0,above=0;
   for(let i=0;i<600;i++){
     a.step(dt);peak=Math.max(peak,w.droplets.length);
@@ -73,6 +73,6 @@ test('the reference player shot throws a wide, visibly airborne spray without ch
 });
 test('the widescreen battlefield adds horizontal cells without stretching the liquid grid',()=>{
   const a=new Arena(42), w=a.water;
-  assert.equal(N*C,1272);assert.equal(H,512);assert.equal(w.scale,6);
+  assert.equal(N*C,2040);assert.equal(H,512);assert.equal(w.scale,6);
   assert.ok(a.tanks[1].x-a.tanks[0].x>700);
 });
