@@ -41,7 +41,7 @@ test('infantry move and use a grenade, bazooka or rifle within the active turn',
     assert.ok(a.startDrive());a.steer(1);const x=u.x;advance(a,.35);assert.ok(u.x>x);
     u.shell=type;
     const ammo=u.ammo[type];assert.ok(a.fire());assert.equal(a.phase,'shot');
-    if(type==='rifle'){assert.equal(a.tracers.length,1);assert.equal(a.shots.length,0);}
+    if(type==='rifle'){assert.equal(a.bullets.length,1);assert.equal(a.burstQueue.length,7);assert.equal(a.shots.length,0);}
     else{assert.equal(a.shots[0].type,type);assert.equal(u.ammo[type],ammo-1);}
     ready(a);assert.equal(a.player,1);
   }
@@ -49,10 +49,14 @@ test('infantry move and use a grenade, bazooka or rifle within the active turn',
 test('an arcade rifle hits a visible unit but solid cover stops it',()=>{
   for(const wall of [false,true]){
     const a=map(),t=a.team(0)[2],e=a.team(1)[2];a.turnCursor[0]=2;
-    t.x=240;t.y=307;t.angle=0;t.shell='rifle';e.x=280;e.y=307;
-    if(wall)for(let row=67;row<80;row++)a.ground[row*N+66]=2;
+    t.x=240;t.y=307;t.angle=0;t.shell='rifle';e.x=295;e.y=307;
+    if(wall)for(let row=67;row<80;row++)for(let col=66;col<70;col++)a.ground[row*N+col]=2;
     a.startDrive();a.fire();
-    assert.equal(e.hp,wall?60:34);
+    const before=a.ground.reduce((n,mat)=>n+Number(mat===2),0);
+    assert.equal(e.hp,60); // no instantaneous hit
+    ready(a);
+    if(wall){assert.equal(e.hp,60);assert.ok(a.ground.reduce((n,mat)=>n+Number(mat===2),0)<before);}
+    else assert.ok(e.hp<57);
   }
 });
 test('grenades bounce instead of exploding on first ground contact',()=>{
@@ -101,4 +105,18 @@ test('all squad units can pass friend or foe in either direction without moving 
     assert.equal(other.x,300+dir*34);
     assert.ok(dir*(mover.x-other.x)>18,`${mover.kind} crossing ${other.kind} (side ${side}, direction ${dir})`);
   }
+});
+
+test('rifle bullets travel on separate paths and the burst erodes soil',()=>{
+  const a=map(),t=a.team(0)[2];a.turnCursor[0]=2;t.x=240;t.y=307;t.angle=0;t.shell='rifle';
+  for(let y=66;y<80;y++)for(let x=82;x<86;x++)a.ground[y*N+x]=1;
+  const before=a.ground.reduce((n,mat)=>n+Number(mat===1),0);
+  a.startDrive();a.fire();const b=a.bullets[0];
+  assert.equal(b.x,240);assert.equal(b.y,299);
+  advance(a,.075);
+  assert.ok(b.x>240&&b.y>299);
+  assert.ok(a.bullets.length>1);
+  assert.notEqual(a.bullets[0].vy,a.bullets[1].vy);
+  ready(a);assert.equal(a.shotSerial,8);
+  assert.ok(a.ground.reduce((n,mat)=>n+Number(mat===1),0)<before);
 });

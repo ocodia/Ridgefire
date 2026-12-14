@@ -7,7 +7,7 @@ A retro, two-player, pass-and-play arcade game. No build step, server-side code 
 Two players share a device. Each has two tanks and three infantry. Press **Start Turn** to begin the active unit’s 30-second clock. Hold the arrows or A/D to move, aim, then fire once or choose **End Turn**. Each team cycles through surviving units. The last team standing wins.
 
 - **Tanks:** HE, Digger and Split. Tracks grind into steep terrain. Tanks lose health while submerged during their driving turn.
-- **Infantry:** Grenade, bazooka and rifle. Grenades bounce and go off on a fuse, rockets open cover, and rifles stop at solid cover. Special ammo is shared by each team.
+- **Infantry:** Grenade, bazooka and rifle. Grenades bounce and go off on a fuse, rockets open cover, and rifles fire an arcade burst that chips soil and cover. Special ammo is shared by each team.
 - **Battlefield:** One playtest map, with a bridge and a two-storey building. Glass shatters, walls can be breached, and unsupported sections fall into solid rubble. Rain fills the lake and new pits. The game waits for the impact and any collapse before handing over.
 
 ## Run locally

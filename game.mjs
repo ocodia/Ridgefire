@@ -176,7 +176,18 @@ function infantry(t,active){
   ctx.fillStyle=colour;ctx.textAlign='center';ctx.font=(active?'bold 13':'10')+'px monospace';
   ctx.fillText((active?'▼ ':'')+unitLabel(t)+(t.submerged?' · UNDER':''),t.x,t.y-29);
 }
-function paint(){
+function readyBeacon(t,now){
+  if(!t.hp)return;
+  const pulse=reduced.matches?0:(1+Math.sin(now*.0032))*.5;
+  const x=t.x,y=(t.rideY??t.y)-(t.kind==='tank'?4:8),r=(t.kind==='tank'?21:14)+pulse*2.5;
+  ctx.save();ctx.strokeStyle=colours[t.i];ctx.lineWidth=2;ctx.globalAlpha=.78+pulse*.20;
+  ctx.beginPath();
+  for(const i of [-1,1])for(const j of [-1,1]){
+    ctx.moveTo(x+i*(r-6),y+j*r);ctx.lineTo(x+i*r,y+j*r);ctx.lineTo(x+i*r,y+j*(r-6));
+  }
+  ctx.stroke();ctx.restore();
+}
+function paint(now){
   if(rev!==arena.terrainRev){drawTerrain();rev=arena.terrainRev;}
   ctx.drawImage(backdrop,0,0);
   highSky.paint(ctx);
@@ -206,7 +217,7 @@ function paint(){
   // Keep the controlled unit visible when two units cross or share a spot.
   for(const p of a.tanks)if(p!==t)(p.kind==='tank'?tank:infantry)(p,false);
   (t.kind==='tank'?tank:infantry)(t,a.phase==='aim'||a.phase==='drive');
-  for(const q of a.tracers){ctx.save();ctx.globalAlpha=q.life/.18;ctx.strokeStyle='#ffe0a3';ctx.lineWidth=1.35;ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(q.tx,q.ty);ctx.stroke();ctx.restore();}
+  if(a.phase==='aim')readyBeacon(t,now);
   for(const p of a.wreck){
     if(p.gone)continue;
     ctx.save();ctx.translate(Math.round(p.x),Math.round(p.y));ctx.rotate(p.angle);
@@ -218,6 +229,14 @@ function paint(){
     ctx.fillStyle=p.colour;ctx.fillRect(-p.w/2,-p.h/2,p.w,p.h);ctx.restore();
   }
   rain.paint(ctx,reduced.matches);
+  if(a.bullets.length){
+    ctx.save();ctx.strokeStyle='#ffe0a3';ctx.lineWidth=1.45;ctx.lineCap='round';
+    for(const b of a.bullets){
+      const trail=Math.min(b.age,.017);
+      ctx.beginPath();ctx.moveTo(b.x-b.vx*trail,b.y-b.vy*trail);ctx.lineTo(b.x,b.y);ctx.stroke();
+    }
+    ctx.restore();
+  }
   for(const s of a.shots){
     const size=s.type==='grenade'?3:4;
     ctx.fillStyle=s.type==='grenade'?'#a2dd9d':'#ffb470';ctx.fillRect(s.x-size,s.y-size,size*2,size*2);
@@ -290,6 +309,7 @@ function hud(){
   $('drivePanel').hidden=!running;$('drive').closest('.drivebar').hidden=!running&&!ready;
   clearSteering();
   const name='P'+(t.i+1)+' · '+(t.kind==='tank'?'Tank ':'Infantry ')+(t.kind==='tank'?t.slot+1:t.slot-1);
+  canvas.setAttribute('aria-label',ready?'Battlefield. Next unit: '+name:'Battlefield with two squads, lake, bridge and building');
   if(ready){
     $('turn').textContent=name+' ready';$('tip').textContent='Pass to P'+(t.i+1)+'. Start turn begins the clock.';
     $('result').hidden=true;$('drive').focus({preventScroll:true});
@@ -315,7 +335,7 @@ function reset(next=seed+1){
 $('angle').addEventListener('input',e=>{arena.activeUnit.angle=Number(e.target.value);$('angleValue').value=e.target.value+'°';});
 $('power').addEventListener('input',e=>{arena.activeUnit.power=Number(e.target.value);$('powerValue').value=e.target.value+'%';});
 $('shell').addEventListener('change',e=>{arena.activeUnit.shell=e.target.value;$('power').disabled=e.target.value==='rifle';});
-function fire(){if(arena.fire()){hud();beep(178,.28,.06,'sawtooth',52);}}
+function fire(){const rifle=arena.activeUnit.shell==='rifle';if(arena.fire()){hud();if(rifle)beep(280,.046,.047,'square',81);else beep(178,.28,.06,'sawtooth',52);}}
 $('fire').addEventListener('click',fire);
 let held=new Map(),tapTimer;
 function applySteering(){
@@ -387,7 +407,8 @@ function loop(now){
   acc=Math.min(.09,acc+(now-then)/1000);then=now;
   while(acc>=1/120){
     if(++rainClock%2===0&&arena.phase!=='over')rain.step(arena,1/60);
-    const original=new Set(arena.flashes);arena.step(1/120);
+    const original=new Set(arena.flashes),serial=arena.shotSerial;arena.step(1/120);
+    if(arena.shotSerial!==serial)beep(280,.046,.047,'square',81);
     if(arena.flashes.some(f=>!original.has(f)))beep(100,.3,.075,'triangle',29);
     if(!reduced.matches){
       if(++airClock%4===0)atmosphere.step(arena);
@@ -395,7 +416,7 @@ function loop(now){
     }
     acc-=1/120;
   }
-  paint();hud();requestAnimationFrame(loop);
+  paint(now);hud();requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol))

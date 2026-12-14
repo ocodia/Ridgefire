@@ -39,7 +39,7 @@ export const types={
   split:{name:'Split',radius:29,damage:39},
   grenade:{name:'Grenade',radius:37,damage:48},
   rocket:{name:'Bazooka',radius:44,damage:61},
-  rifle:{name:'Rifle',radius:0,damage:26}
+  rifle:{name:'Rifle',radius:0,damage:4}
 };
 export function seeded(seed){
   let s=seed>>>0;
@@ -85,7 +85,7 @@ export class Arena{
       }
     }
     this.squads=squads;
-    this.tracers=[];this.turnCursor=[0,0];
+    this.bullets=[];this.burstQueue=[];this.surfaceWear=new Map();this.shotSerial=0;this.turnCursor=[0,0];
     if(squads){this.buildSquadMap();this.player=starter;}
     this.water.finish();
     const loadouts=[{dig:2,split:2,grenade:4,rocket:3},{dig:2,split:2,grenade:4,rocket:3}];
@@ -204,20 +204,67 @@ export class Arena{
     const shot=this.launch(t);
     if(t.shell in t.ammo)t.ammo[t.shell]--;
     if(t.shell==='rifle'){
-      const [x,y]=[t.x,t.y-8],norm=Math.hypot(shot.vx,shot.vy);
-      let tx=x,ty=y;
-      for(let d=2;d<460;d+=2){
-        tx=x+shot.vx/norm*d;ty=y+shot.vy/norm*d;
-        if(tx<0||tx>W||ty<0||ty>H||this.water.at(tx,ty)>.48)break;
-        const mat=this.material(tx,ty);
-        if(mat===6){this.shatterPane(tx,ty,shot.vx);break;}
-        if(mat)break;
-        const hit=this.hitUnit(tx,ty,shot);
-        if(hit){this.hurt(hit,types.rifle.damage,x,y);break;}
-      }
-      this.tracers.push({x,y,tx,ty,life:.18});
+      const theta=t.angle*Math.PI/180,dir=t.i?-1:1;
+      // A fixed arcade fan. The round paths are integrated in world pixels,
+      // independently of the shell solver and without an instant hit ray.
+      const fan=[0,-.024,.021,-.05,.048,-.016,.033,-.034];
+      this.burstQueue=fan.map((spread,i)=>{
+        const angle=theta+spread;
+        return {x:t.x,y:t.y-8,vx:Math.cos(angle)*dir*(760+(i%3)*35),
+          vy:-Math.sin(angle)*(760+(i%3)*35),owner:t.id,age:0,delay:i*.049};
+      });
+      this.updateRifle(0);
     }else this.shots.push(shot);
     this.driveDir=this.driveVx=0;this.phase='shot';this.quiet=0;return true;
+  }
+  updateRifle(dt){
+    if(!this.burstQueue.length&&!this.bullets.length)return;
+    let queued=0,broke=false;
+    for(const shot of this.burstQueue){
+      shot.delay-=dt;
+      if(shot.delay>1e-8){this.burstQueue[queued++]=shot;continue;}
+      this.bullets.push(shot);this.shotSerial++;
+    }
+    this.burstQueue.length=queued;
+    let alive=0;
+    for(const b of this.bullets){
+      b.age+=dt;
+      if(b.age>.7)continue;
+      b.vx+=this.wind*9*dt;b.vy+=110*dt;
+      const dx=b.vx*dt,dy=b.vy*dt,slices=Math.ceil(Math.hypot(dx,dy)/1.5);
+      let stopped=false;
+      for(let i=1;i<=slices;i++){
+        const x=b.x+dx*i/slices,y=b.y+dy*i/slices;
+        if(x<0||x>=W||y<0||y>=H){stopped=true;break;}
+        const mat=this.material(x,y);
+        if(mat){
+          if(mat===6){this.shatterPane(x,y,b.vx);broke=true;}
+          else if(this.chipSurface(x,y,mat,b.vx))broke=true;
+          stopped=true;break;
+        }
+        if(this.water.at(x,y)>.40){this.water.chipSplash(x,y,Math.sign(b.vx));stopped=true;break;}
+        const victim=this.hitUnit(x,y,b);
+        if(victim){this.hurt(victim,types.rifle.damage,x-Math.sign(b.vx)*9,y);stopped=true;break;}
+      }
+      if(!stopped){b.x+=dx;b.y+=dy;this.bullets[alive++]=b;}
+    }
+    this.bullets.length=alive;
+    if(broke)this.detach();
+  }
+  chipSurface(x,y,mat,vx){
+    const col=Math.floor(x/C),row=Math.floor(y/C),k=row*N+col,previous=this.surfaceWear.get(k);
+    const hits=previous?.mat===mat?previous.hits+1:1;
+    if(this.dust.length<420){
+      this.grit(x,y,-Math.sign(vx)*42,-20);
+      const p=this.dust.at(-1);p.material=mat;p.size=2;p.life=.28;
+    }
+    if(row>=M-2)return false;
+    // Soil and loose rubble flake away; framing and masonry take repeat hits.
+    if(hits<(mat===1||mat===5?1:mat===2?3:2)){
+      this.surfaceWear.set(k,{hits,mat});return false;
+    }
+    this.surfaceWear.delete(k);
+    this.ground[k]=0;this.terrainRev++;return true;
   }
   startDrive(){
     if(this.phase!=='aim')return false;
@@ -353,7 +400,7 @@ export class Arena{
         const cx=i*C+2,cy=j*C+2,dx=cx-x,dy=cy-y;
         if(dx*dx+dy*dy>rr||!this.ground[j*N+i])continue;
         const material=this.ground[j*N+i];
-        this.ground[j*N+i]=0;
+        this.surfaceWear.delete(j*N+i);this.ground[j*N+i]=0;
         if(this.dust.length<430&&this.rand()<(material>1?.58:.24)){
           this.grit(cx,cy,dx*3,dy*2-45);
           if(material>1)this.dust.at(-1).material=material;
@@ -511,8 +558,7 @@ export class Arena{
   step(dt){
     if(this.phase==='over')return;
     this.updateEffects(dt);
-    for(const t of this.tracers)t.life-=dt;
-    this.tracers=this.tracers.filter(t=>t.life>0);
+    this.updateRifle(dt);
     this.updateChips(dt);
     this.moveBubbles(dt);
     for(const f of this.flashes)f.life-=dt;
@@ -647,7 +693,7 @@ export class Arena{
     else if(this.phase==='aim'&&knockout){this.phase='rollout';this.driveDir=this.driveVx=this.quiet=0;}
 
     if(this.phase==='shot'||this.phase==='rollout'){
-      if(shifting||this.shots.length||this.tracers.length||this.chunks.length||this.wreck.some(p=>!p.rest)||this.tanks.some(t=>t.hp>0&&t.air)||(this.phase==='rollout'&&Math.abs(this.driveVx)>1))this.quiet=0;
+      if(shifting||this.shots.length||this.bullets.length||this.burstQueue.length||this.chunks.length||this.wreck.some(p=>!p.rest)||this.tanks.some(t=>t.hp>0&&t.air)||(this.phase==='rollout'&&Math.abs(this.driveVx)>1))this.quiet=0;
       else this.quiet+=dt;
       if(this.quiet>.66){
         this.advanceTurn();
