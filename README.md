@@ -1,20 +1,22 @@
-# Ridgefire 3.0: Squads (playtest)
+# Ridgefire 3.0: Squads
 
 A retro, two-player, pass-and-play arcade game. No build step, server-side code or runtime network dependencies.
 
 ## Play
 
-Two players share a device. Each has two tanks and three infantry. Press **Start Turn** to begin the active unit’s 30-second clock. Hold the arrows or A/D to move, aim, then fire once or choose **End Turn**. Each team cycles through surviving units. The last team standing wins.
+Two players share a device. Each has two tanks and three infantry. Pick any surviving unit in your squad bar, then press **Start Turn** to begin its 30-second clock. Hold ←/→ or A/D to move. Your unit faces the way it moves. Aim and fire once, or choose **End Turn**. The last team standing wins.
 
 - **Tanks:** HE, Digger and Split. Tracks grind into steep terrain. Tanks lose health while submerged during their driving turn.
-- **Infantry:** Grenade, bazooka and rifle. Grenades bounce and go off on a fuse, rockets open cover, and rifles fire an arcade burst that chips soil and cover. Special ammo is shared by each team.
-- **Battlefield:** One playtest map, with a bridge and a two-storey building. Glass shatters, walls can be breached, and unsupported sections fall into solid rubble. Rain fills the lake and new pits. The game waits for the impact and any collapse before handing over.
+- **Infantry:** Grenade, bazooka and rifle. The rifle is selected by default and shows a dashed aim line. Hold into steep soil or loose rubble to dig, or press ↑ or W (or tap **Hop**) to clear a small gap. Grenades bounce on a fuse and bazookas can open cover. Special ammo is shared by each team.
+- **Battlefield:** **New map** rolls a different wide battlefield with hills, a lake, a bridge and destructible buildings. The camera follows the selected unit and shots. Drag the battlefield or use the **Map** slider to pan, then use **Focus unit** to return. Glass shatters, walls can be breached, and unsupported sections fall into solid rubble. Rain fills the lake and new pits. The game waits for the impact and any collapse before handing over.
 
 ## Run locally
 
-From the checkout, run `python3 -m http.server 8002 --bind 127.0.0.1` and visit `http://127.0.0.1:8002/?seed=42`. The terrain is fixed in this playtest; the seed changes the wind and weather. Run `node --test tests/*.test.mjs` (Node 20+). Bump the cache key in `sw.js` when changing cached assets.
+From the checkout, run `python3 -m http.server 8002 --bind 127.0.0.1` and visit `http://127.0.0.1:8002/?seed=42`. Omit the seed for a random layout, or share a seed to replay the same starting terrain and weather. Run `node --test tests/*.test.mjs` (Node 20+). Bump the cache key in `sw.js` when changing cached assets.
 
 ## Hosting
+
+[Play Ridgefire on GitHub Pages](https://ocodia.github.io/Ridgefire/).
 
 Serve the repository root as a static site. The files use relative URLs and include `.nojekyll` for branch-based GitHub Pages. HTTPS or localhost is required for service-worker caching and supported install options.
 
