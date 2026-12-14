@@ -147,6 +147,10 @@ export class Atmosphere {
         air.deposit(ax,ay,.29/count+.065,.095/count,clamp(s.vx*.012,-2.8,2.8)/count,clamp(s.vy*.009,-2.8,2.8)/count,1.35);
       }
     }
+    for(const f of arena.fires??[]){
+      const x=f.x/CELL-.5,y=this.openY(x,(f.y-8)/CELL);
+      if(f.fuel>.04)air.deposit(x,y,.085*f.fuel,.14*f.fuel,this.wind*.05,-1.5,1.55);
+    }
     for(const e of this.eddies){e.x+=this.wind*.85*DT;e.y-=5*DT;e.age+=DT;e.spin*=.971;}
     this.eddies=this.eddies.filter(e=>e.age<2);
     air.step(this.wind,this.time,this.eddies);this.updated=true;

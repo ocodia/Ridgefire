@@ -40,8 +40,16 @@ export const types={
   split:{name:'Split',radius:29,damage:39},
   grenade:{name:'Grenade',radius:37,damage:48},
   rocket:{name:'Bazooka',radius:44,damage:61},
-  rifle:{name:'Rifle',radius:0,damage:4}
+  rifle:{name:'Rifle',radius:0,damage:4},
+  airburst:{name:'Split strike',radius:27,damage:31}
 };
+const strikeOffsets={fire:[-38,0,38],split:[-88,-44,0,44,88]};
+export function strikeColumns(kind,x){
+  const offsets=strikeOffsets[kind];
+  if(!Array.isArray(offsets)||!Number.isFinite(x))return [];
+  const edge=Math.abs(offsets[0])+8,c=clamp(x,edge,W-edge);
+  return offsets.map(offset=>c+offset);
+}
 export function seeded(seed){
   let s=seed>>>0;
   return ()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};
@@ -50,6 +58,7 @@ export class Arena{
   constructor(seed, {water=true,squads=false,starter=0}={}){
     this.rand=seeded(seed); this.ground=new Uint8Array(N*M);
 
+    this.airCalls=[2,2];this.fires=[];this.airImpacts=[];
     this.chunks=[];this.dust=[];this.flashes=[];this.shots=[];this.smoke=[];this.wake=[];this.wreck=[];this.chips=[];
     this.water=new Water(N,M,C,this.ground);this.waterGroundRev=0;
     this.chipRandom=seeded(seed^0x5380c2);
@@ -277,7 +286,7 @@ export class Arena{
   }
   fire(){
     const t=this.activeUnit;
-    if(this.buildMode||this.phase!==(this.squads?'drive':'aim')||!t.hp||!this.rounds(t).includes(t.shell))return false;
+    if(this.strikeMode||this.buildMode||this.phase!==(this.squads?'drive':'aim')||!t.hp||!this.rounds(t).includes(t.shell))return false;
     if(t.shell in t.ammo&&!t.ammo[t.shell])return false;
     const shot=this.launch(t);
     if(t.shell in t.ammo)t.ammo[t.shell]--;
@@ -288,6 +297,91 @@ export class Arena{
     }else this.shots.push(shot);
     t.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;this.digUp=false;
     this.driveDir=this.driveVx=0;this.phase='shot';this.quiet=0;return true;
+  }
+  toggleStrike(){
+    if(!this.squads||this.phase!=='drive'||!this.activeUnit.hp||this.airCalls[this.player]<1)return false;
+    this.strikeMode=!this.strikeMode;
+    if(this.strikeMode){
+      this.buildMode=this.digMode=this.digDown=this.digUp=false;
+      this.activeUnit.digging=false;this.tunnel=null;this.driveDir=this.driveVx=0;
+    }
+    return true;
+  }
+  callStrike(kind,target){
+    if(!this.strikeMode||!this.squads||this.phase!=='drive'||!this.activeUnit.hp||this.airCalls[this.player]<1)return false;
+    const columns=strikeColumns(kind,target);
+    if(!columns.length)return false;
+    this.airCalls[this.player]--;this.strikeMode=false;
+    for(const [i,x] of columns.entries()){
+      // Choreographed arcade drops: each marked column gets one independent
+      // impact. Terrain, water or a unit can intercept it.
+      this.shots.push({x,y:-22-i*25,vx:0,vy:475,type:kind==='split'?'airburst':'fireDrop',age:0,owner:-1});
+    }
+    this.airImpacts.length=0;
+    this.driveDir=this.driveVx=0;this.phase='shot';this.quiet=0;return true;
+  }
+  ignite(x,y){
+    const victim=this.tanks.find(t=>t.hp&&Math.abs(t.x-x)<9&&Math.abs(t.y-y)<24);
+    if(victim&&this.water.at(x,y)<.4)victim.burn=Math.max(victim.burn??0,1);
+    for(let dx=-16;dx<=16;dx+=8){
+      const px=x+dx;
+      if(px<2||px>=W-2)continue;
+      const floor=this.surface(px,Math.max(0,y-20));
+      if(floor>y+22||this.water.at(px,floor-3)>.4)continue;
+      const py=floor-1;
+      const existing=this.fires.find(f=>Math.abs(f.x-px)<5&&Math.abs(f.y-py)<5);
+      if(existing){existing.fuel=Math.max(existing.fuel,1);continue;}
+      if(this.fires.length<48)this.fires.push({x:px,y:py,fuel:1,wear:0});
+    }
+    this.plume(x,y,4,12,true);
+  }
+  updateFires(dt,rainAt){
+    const active=this.phase!=='aim';
+    let live=0,changed=false;
+    for(const f of this.fires){
+      const cellY=f.y+2,mat=this.material(f.x,cellY);
+      const wet=this.water.at(f.x,f.y-3)>.40;
+      const rain=rainAt(f.x);
+      // Rain can put fires out during the handoff; HP and structure wear
+      // wait for the gameplay clock rather than punishing a slow handoff.
+      f.fuel-=dt*((active?.115:0)+rain*.39+(wet?1.9:0));
+      if(f.fuel<=0||!mat)continue;
+      if(!wet&&active&&(mat>=2&&mat<=4||mat===BUILD_MATERIAL)){
+        f.wear+=dt*f.fuel;
+        if(f.wear>.95){
+          const row=Math.floor(cellY/C),i=row*N+Math.floor(f.x/C);
+          if(this.ground[i]===mat){
+            this.ground[i]=0;this.surfaceWear.delete(i);
+            this.grit(f.x,f.y,-8,-23);this.dust.at(-1).material=mat;changed=true;
+          }
+          f.wear=0;
+          const below=this.surface(f.x,cellY+C);
+          if(below<=f.y+9)f.y=below-1;
+          else continue;
+        }
+      }
+      this.fires[live++]=f;
+    }
+    this.fires.length=live;
+    if(changed){this.terrainRev++;this.detach();}
+    for(const t of this.tanks){
+      if(!t.hp)continue;
+      const wet=t.submerged||this.water.at(t.x,t.y-5)>.36;
+      const rain=rainAt(t.x),foot=t.y+t.foot;
+      const touching=!wet&&this.fires.some(f=>f.fuel>.14&&Math.abs(f.x-t.x)<14&&
+        (Math.abs(f.y-foot)<14||Math.abs(f.y-(t.y-8))<12));
+      const extinguish=(active?.44:0)+rain*1.75+(wet?4.4:0);
+      let heat=Math.max(0,(t.burn??0)-dt*extinguish);
+      if(touching&&active)heat=Math.max(heat,1-rain*.67);
+      if(!heat){t.burn=0;t.burnDamage=0;continue;}
+      t.burn=heat;
+      if(!active||wet)continue;
+      t.burnDamage=(t.burnDamage??0)+dt*heat*(t.kind==='tank'?2.8:7.5);
+      const damage=Math.floor(t.burnDamage);
+      if(!damage)continue;
+      t.burnDamage-=damage;t.hp=Math.max(0,t.hp-damage);
+      if(!t.hp)this.breakUnit(t);
+    }
   }
   updateRifle(dt){
     if(!this.burstQueue.length&&!this.bullets.length)return;
@@ -330,7 +424,7 @@ export class Arena{
   }
   startDrive(){
     if(this.phase!=='aim'||!this.activeUnit.hp)return false;
-    this.buildMode=false;this.buildAngle=0;this.buildLength=96;
+    this.strikeMode=false;this.buildMode=false;this.buildAngle=0;this.buildLength=96;
     this.activeUnit.digging=false;this.digMode=false;this.digDown=false;this.digUp=false;this.digGrade=null;this.trenchClock=0;this.tunnel=null;this.tunnelDir=0;
     this.phase='drive'; this.driveTime=DRIVE_SECONDS; this.driveDir=0; this.driveVx=0; this.quiet=0; this.trackBite=0; this.trackDust=0;
     return true;
@@ -340,7 +434,7 @@ export class Arena{
   }
   toggleDig(){
     if(this.phase!=='drive'||this.activeUnit.kind!=='infantry'||!this.activeUnit.hp)return false;
-    this.digMode=!this.digMode;if(this.digMode)this.buildMode=false;
+    this.digMode=!this.digMode;if(this.digMode)this.buildMode=this.strikeMode=false;
     this.setDigPitch(0);this.diagClock=0;this.diagHeading='';
     this.digGrade=null;this.trenchClock=0;this.tunnel=null;this.tunnelDir=0;
     this.activeUnit.digging=false;
@@ -389,7 +483,7 @@ export class Arena{
   }
   canHop(){
     const t=this.activeUnit;
-    if(this.phase!=='drive'||!t.hp||t.hopping||this.buildMode)return false;
+    if(this.phase!=='drive'||!t.hp||t.hopping||this.buildMode||this.strikeMode)return false;
     const inf=t.kind==='infantry',span=inf?3:9,head=inf?23:17;
     if([-span,0,span].some(dx=>this.solid(t.x+dx,t.y-head)))return false;
     if(this.waterTakeoff(t)!==null)return true;
@@ -409,7 +503,7 @@ export class Arena{
     if(this.phase!=='drive'||!this.activeUnit.hp)return false;
     this.buildMode=!this.buildMode;
     if(this.buildMode){
-      this.digMode=false;this.digDown=false;this.digUp=false;this.activeUnit.digging=false;this.tunnel=null;this.trenchClock=0;
+      this.strikeMode=false;this.digMode=false;this.digDown=false;this.digUp=false;this.activeUnit.digging=false;this.tunnel=null;this.trenchClock=0;
     }
     return true;
   }
@@ -450,7 +544,7 @@ export class Arena{
   }
   endDrive(){
     if(this.phase!=='drive')return false;
-    this.activeUnit.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;this.digUp=false;this.buildMode=false;
+    this.activeUnit.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;this.digUp=false;this.buildMode=false;this.strikeMode=false;
     this.phase='rollout'; this.driveDir=0; this.quiet=0; return true;
   }
   driveTank(t,dt){
@@ -889,10 +983,11 @@ export class Arena{
       this.terrainRev++;
     }
   }
-  step(dt){
+  step(dt,rainAt=()=>0){
     if(this.phase==='over')return;
     this.floatTime=(this.floatTime??0)+dt;
     this.updateEffects(dt);
+    this.updateFires(dt,rainAt);
     this.updateRifle(dt);
     this.updateChips(dt);
     this.moveBubbles(dt);
@@ -908,8 +1003,8 @@ export class Arena{
     this.dust=this.dust.filter(d=>d.life>0&&d.y<H);
     this.shots=this.shots.flatMap(s=>{
       const oldVy=s.vy, ox=s.x,oy=s.y;
-      const rocket=s.type==='rocket',grenade=s.type==='grenade';
-      s.age+=dt;s.vx+=this.wind*(rocket?1.8:5)*dt;s.vy+=G*(rocket?.48:1)*dt;s.x+=s.vx*dt;s.y+=s.vy*dt;
+      const rocket=s.type==='rocket',grenade=s.type==='grenade',air=s.type==='airburst'||s.type==='fireDrop';
+      s.age+=dt;if(!air){s.vx+=this.wind*(rocket?1.8:5)*dt;s.vy+=G*(rocket?.48:1)*dt;}s.x+=s.vx*dt;s.y+=s.vy*dt;
       if(grenade&&s.age>=2.5){this.blast(s.x,s.y,'grenade');return [];}
       if(s.y>0&&this.wake.length<190){
         s.tail=(s.tail??0)+dt;
@@ -928,6 +1023,14 @@ export class Arena{
           continue;
         }
         if(wet||mat||this.hitUnit(x,y,s)){
+          if(air){
+            this.airImpacts.push({x,y,kind:s.type});
+            if(s.type==='fireDrop'){
+              if(!wet)this.ignite(x,y);
+              else this.water.chipSplash(x,y,1);
+            }else this.blast(x,y,'airburst');
+            return [];
+          }
           if(grenade){
             s.x=ox;s.y=oy;
             if(wet){s.vx*=.62;s.vy*=.68;s.x=x;s.y=y+2;}

@@ -57,6 +57,11 @@ export class Rain {
       if(this.inflow.length){arena.water.addRain(this.inflow);this.inflow.length=0;}
     }
   }
+  at(x){
+    const core=this.center+this.wind*(this.time-this.started)*1.9;
+    if(!this.rate)return 0;
+    return this.rate*(1-fade((Math.abs(x-core)/W-.48)/.09));
+  }
   paint(ctx,reduced=false){
     ctx.save();ctx.lineWidth=1;ctx.strokeStyle='#b6ddea';
     for(const d of this.drops){

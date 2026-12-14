@@ -48,6 +48,13 @@
       <label class="control-chip range-chip build-range" for="buildLength"><span>Length</span><input id="buildLength" aria-label="Build length" type="range" min="24" max="192" step="4" value="96"><output id="buildLengthValue" for="buildLength">96</output></label>
       <button id="placeBuild" type="button">PLACE</button>
     </fieldset>
+    <fieldset id="strikeDeck" hidden aria-label="Air support controls">
+      <label class="control-chip round-chip" for="strikeType" title="Strike type">
+        <select id="strikeType" aria-label="Strike type"><option value="fire">Napalm</option><option value="split">Split ×5</option></select>
+      </label>
+      <label class="control-chip range-chip build-range" for="strikeTarget"><span>Target</span><input id="strikeTarget" aria-label="Strike target" type="range" min="0" max="2040" step="4" value="1020"><output id="strikePos" for="strikeTarget">50%</output></label>
+      <button id="callStrike" type="button">CALL</button>
+    </fieldset>
     <div class="drivebar">
       <button id="drive" type="button">START TURN</button>
       <div id="drivePanel" class="drive-panel" hidden>
@@ -65,6 +72,7 @@
       </div>
     </div>
     <div class="actions" aria-label="Display and game controls">
+      <button id="strikeMode" type="button" title="Air support (R)" aria-keyshortcuts="R" aria-pressed="false" hidden>AIR ×2</button>
       <button id="reset" type="button">New map</button>
       <button id="sound" type="button" aria-pressed="false">Sound off</button>
       <button id="fullscreen" type="button" aria-pressed="false" hidden>Fullscreen</button>

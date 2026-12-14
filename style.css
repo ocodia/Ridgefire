@@ -136,3 +136,13 @@ fieldset[hidden]{display:none!important}
 #digSlope button{padding:0;min-height:22px;line-height:1;border-radius:5px;color:var(--active)}
 #digSlope button.is-held{color:#09151d;background:var(--active)}
 .drive-panel.tank-controls{grid-template-columns:minmax(34px,1fr) minmax(36px,1fr) minmax(34px,1fr) 39px 48px 65px}
+
+#strikeDeck{grid-template-columns:minmax(84px,124px) minmax(110px,1fr) minmax(60px,87px)}
+#strikeDeck select{padding-inline:8px}
+#strikeDeck .build-range{grid-template-columns:auto minmax(0,1fr) 4ch}
+#callStrike,#strikeMode[aria-pressed="true"]{background:#ffd59b;color:#09151d;font-weight:900}
+@media(max-width:440px){
+ #strikeDeck{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #callStrike{grid-column:1/-1}
+ .controls:has(#strikeDeck:not([hidden])) .drivebar{flex:1 0 100%}
+}

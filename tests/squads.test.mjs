@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Arena,N,M,C,W,DRIVE_SECONDS} from '../physics.mjs';
+import {Arena,N,M,C,W,DRIVE_SECONDS,strikeColumns} from '../physics.mjs';
 const dt=1/120;
 const advance=(a,s)=>{for(let i=0;i<120*s;i++)a.step(dt);};
 function ready(a){
@@ -445,4 +445,58 @@ test('tank knockouts scatter recognisable hull, tracks, barrel and road wheels',
   ready(a);assert.ok(parts.every(p=>p.rest));
   assert.ok(parts.filter(p=>!p.gone).length>=12);
   assert.equal(a.wreck.filter(p=>p.unit===t.id).length,18);
+});
+
+function strikeMap(){
+  const a=new Arena(70,{squads:true,water:false});
+  a.ground.fill(0);a.ground.fill(1,80*N);
+  for(const t of a.tanks){t.x=t.i?1780+t.slot*28:110+t.slot*28;t.y=320-t.foot;}
+  a.terrainRev++;a.water.finish();
+  return a;
+}
+test('each side shares a two-call stock and a split strike lands at five previewed columns',()=>{
+  const a=strikeMap();
+  assert.equal(a.toggleStrike(),false);
+  a.startDrive();a.toggleStrike();
+  assert.equal(a.callStrike('unknown',650),false);
+  assert.equal(a.callStrike('split',NaN),false);
+  assert.equal(a.fire(),false);
+  const columns=strikeColumns('split',650);
+  assert.ok(a.callStrike('split',650));assert.deepEqual(a.airCalls,[1,2]);
+  assert.equal(a.phase,'shot');assert.equal(a.shots.length,5);
+  assert.deepEqual(a.shots.map(s=>s.x),columns);
+  ready(a);
+  assert.equal(a.player,1);assert.equal(a.airImpacts.length,5);
+  assert.deepEqual(a.airImpacts.map(s=>s.x),columns);
+  for(const x of columns)assert.equal(a.material(x,320),0);
+  a.startDrive();a.endDrive();ready(a);
+  a.startDrive();a.toggleStrike();assert.ok(a.callStrike('fire',700));
+  ready(a);assert.ok(a.fires.length>3);assert.deepEqual(a.airCalls,[0,2]);
+  a.startDrive();a.endDrive();ready(a);
+  a.startDrive();assert.equal(a.toggleStrike(),false);
+});
+test('napalm ignites structures and infantry while tanks take slower heat damage',()=>{
+  const a=strikeMap(),[tank,,infantry]=a.team(1);
+  tank.x=623;infantry.x=601;
+  for(let col=184;col<=190;col++)for(let row=70;row<80;row++)a.ground[row*N+col]=3;
+  a.startDrive();
+  a.ignite(606,320);a.ignite(749,280);
+  const rev=a.terrainRev;
+  advance(a,2);
+  assert.ok(infantry.burn>.1&&tank.burn>.1);assert.ok(tank.hp<100);
+  assert.ok(60-infantry.hp>100-tank.hp);
+  assert.ok(a.terrainRev>rev);
+  advance(a,12);assert.equal(a.fires.length,0);
+});
+test('fire lasts longer in dry weather and extinguishes quickly in water',()=>{
+  function sample(rate,wet){
+    const a=strikeMap();a.startDrive();a.ignite(595,320);
+    const t=a.team(1)[2];t.x=595;t.burn=1;
+    if(wet)a.water.at=()=>.9;
+    for(let i=0;i<240;i++)a.step(dt,()=>rate);
+    return {fuel:a.fires.reduce((n,f)=>n+f.fuel,0),hp:t.hp,burn:t.burn};
+  }
+  const dry=sample(0,false),rain=sample(1,false),deep=sample(0,true);
+  assert.ok(dry.fuel>rain.fuel);assert.ok(rain.hp>dry.hp);
+  assert.deepEqual(deep,{fuel:0,hp:60,burn:0});
 });
