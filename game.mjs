@@ -295,9 +295,26 @@ function paint(now){
   (t.kind==='tank'?tank:infantry)(t,a.phase==='aim'||a.phase==='drive');
   if(a.phase==='aim')readyBeacon(t,now);
   for(const p of a.wreck){
-    if(p.gone)continue;
+    if(p.gone||p.x<camera-30||p.x>camera+viewW+30)continue;
     ctx.save();ctx.translate(Math.round(p.x),Math.round(p.y));ctx.rotate(p.angle);
-    ctx.fillStyle=p.colour;ctx.fillRect(-p.w/2,-p.h/2,p.w,p.h);ctx.restore();
+    ctx.fillStyle=p.colour;ctx.strokeStyle='#142632';ctx.lineWidth=.85;
+    ctx.globalAlpha=a.water.at(p.x,p.y)>.45?.67:1;
+    if(p.part==='wheel'){
+      ctx.beginPath();ctx.arc(0,0,p.w/2,0,Math.PI*2);ctx.fill();ctx.stroke();
+      ctx.fillStyle='#344d59';ctx.fillRect(-.65,-.65,1.3,1.3);
+    }else if(p.part==='helmet'||p.part==='turret'||p.part==='track'){
+      ctx.beginPath();ctx.roundRect(-p.w/2,-p.h/2,p.w,p.h,p.part==='helmet'?2.1:1.4);
+      ctx.fill();ctx.stroke();
+      if(p.part==='track'){
+        ctx.strokeStyle='#b5c3c1';ctx.beginPath();
+        for(let x=-p.w/2+2;x<p.w/2-1;x+=3){ctx.moveTo(x,-p.h*.35);ctx.lineTo(x,p.h*.35);}
+        ctx.stroke();
+      }
+    }else{
+      ctx.fillRect(-p.w/2,-p.h/2,p.w,p.h);
+      if(p.w>5&&p.h>3)ctx.strokeRect(-p.w/2,-p.h/2,p.w,p.h);
+    }
+    ctx.restore();
   }
   for(const p of a.chips){
     ctx.save();ctx.translate(Math.round(p.x),Math.round(p.y));ctx.rotate(p.angle);

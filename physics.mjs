@@ -220,7 +220,7 @@ export class Arena{
   hurt(t,damage,x,y){
     if(!t.hp)return;
     const hp=t.hp;t.hp=Math.max(0,t.hp-damage);
-    if(!t.hp)this.breakTank(t,x,y);
+    if(!t.hp)this.breakUnit(t,x,y);
     else if(t.kind==='tank')this.chipTank(t,x,hp-t.hp);
     else for(let j=0;j<4&&this.dust.length<420;j++)this.grit(t.x,t.y-8,(t.x-x)*2,-28);
   }
@@ -282,7 +282,7 @@ export class Arena{
     const shot=this.launch(t);
     if(t.shell in t.ammo)t.ammo[t.shell]--;
     if(t.shell==='rifle'){
-      const fan=[0,-.024,.021,-.05,.048,-.016,.033,-.034];
+      const fan=[0,-.024,.021,-.05,.048,-.016,.033,-.034,.059,-.061];
       this.burstQueue=fan.map((spread,i)=>this.rifleRound(t,spread,i));
       this.updateRifle(0);
     }else this.shots.push(shot);
@@ -770,25 +770,44 @@ export class Arena{
         size:4+r()*12,life,max:life,spin:r()*8,fire});
     }
   }
-  breakTank(t,x=t.x,y=t.y){
+  breakUnit(t,x=t.x,y=t.y){
     if(t.broken)return;
     t.broken=true;
     if(t.y>=H+8||t.x<0||t.x>=W)return;
-    const r=this.fx;
-    if(t.kind==='infantry'){
-      for(let i=0;i<9&&this.dust.length<420;i++)this.grit(t.x,t.y-7,(r()-.5)*75,-34);
-      this.wreck.push({x:t.x,y:t.y-5,vx:(r()-.5)*62,vy:-34,angle:r()*6,spin:6,w:9,h:4,colour:t.i?'#e97f9d':'#62c9bb',age:0,rest:false});
+    const r=this.fx,inf=t.kind==='infantry',team=t.i?'#e97f9d':'#62c9bb';
+    const push=clamp((t.x-x)*1.8,-48,48),lift=y>t.y?9:0;
+    const emit=(part,ox,oy,w,h,colour,spread,kick,angle=0)=>{
+      const px=clamp(t.x+ox*t.facing,2,W-2),py=t.y+oy;
+      this.wreck.push({
+        unit:t.id,part,x:px,y:this.solid(px,py)?t.y-10:py,
+        vx:(r()-.5)*spread+ox*t.facing*1.5+push,vy:-kick*(.55+r()*.6)-lift,
+        angle,spin:(r()-.5)*(inf?15:11),w,h,colour,age:0,rest:false
+      });
+    };
+    if(inf){
+      // Arcade silhouettes: kit, helmet, boots and uniform panels, no gore.
+      emit('helmet',0,-16,7,5,team,116,91);
+      emit('pack',-3,-10,5,7,'#a6af99',95,66);
+      emit('gear',3,-9,8,2,'#d1c597',125,63);
+      emit('jacket',1,-8,6,6,team,107,52);
+      emit('boot',-3,-2,4,3,'#617581',98,48);
+      emit('boot',3,-2,4,3,'#617581',96,43);
+      emit('kit',0,-5,3,3,'#d1ddd8',112,57);
+      for(let i=0;i<5&&this.dust.length<420;i++)this.grit(t.x,t.y-7,(r()-.5)*55,-22);
       return;
     }
     this.flashes.push({x:t.x,y:t.y,rad:28,life:.36});
     this.plume(t.x,t.y,27,29,true);
     this.water.burst(t.x,t.y,40,r);
-    for(let i=0;i<18;i++){
-      const dir=t.x-x,k=r();
-      this.wreck.push({x:t.x+(r()-.5)*17,y:t.y-3-r()*7,vx:(r()-.5)*245+clamp(dir*1.8,-52,52),
-        vy:-48-k*158,angle:r()*6.28,spin:(r()-.5)*13,w:3+r()*8,h:2+r()*5,
-        colour:i%4===0?'#bdd4d5':i%3===0?'#344653':t.i?'#e97f9d':'#62c9bb',age:0,rest:false});
-    }
+    emit('hull',-4,-5,11,6,team,126,119,t.tilt);
+    emit('hull',6,-4,9,5,team,116,105,t.tilt);
+    emit('turret',-1,-10,11,5,team,142,151,t.tilt);
+    emit('barrel',7,-12,16,2,'#d1ddd8',180,152,-t.angle*Math.PI/180*t.facing);
+    emit('track',-8,3,12,4,'#6f8790',145,96,t.tilt);
+    emit('track',8,3,12,4,'#6f8790',145,89,t.tilt);
+    for(let i=0;i<5;i++)emit('wheel',-8+i*4,3,5,5,'#9dafb4',180,104);
+    for(let i=0;i<7;i++)emit('shard',(r()-.5)*17,-3-r()*7,2+r()*3,2+r()*2,
+      i%3===0?'#c7c5a3':team,255,160,r()*Math.PI);
   }
   updateEffects(dt){
     for(const p of this.smoke){
@@ -804,7 +823,13 @@ export class Arena{
     }
     this.wake=this.wake.filter(p=>p.life>0);
     for(const p of this.wreck){
-      if(p.rest)continue;
+      const sole=clamp(p.h*.42,1.1,3);
+      if(p.rest){
+        if(p.gone||p.groundRev===this.terrainRev||p.age>10)continue;
+        p.groundRev=this.terrainRev;
+        if(this.solid(p.x,p.y+sole+.8))continue;
+        p.rest=false;p.age=0;
+      }
       const wet=this.water.at(p.x,p.y)>.45;
       p.age+=dt;p.vy=(p.vy+G*(wet?.36:1)*dt)*Math.exp(-(wet?4:.13)*dt);
       if(wet)p.vx*=Math.exp(-4*dt);
@@ -812,18 +837,18 @@ export class Arena{
       if(!this.solid(x,p.y))p.x=x;
       else p.vx*=-.36;
       if(x<=2||x>=W-2)p.vx*=-.42;
-      if(!this.solid(p.x,y+2))p.y=y;
+      if(!this.solid(p.x,y+sole))p.y=y;
       else if(p.vy>0){
-        if(p.vy<27&&Math.abs(p.vx)<20){p.rest=true;p.vx=p.vy=0;}
+        if(p.vy<27&&Math.abs(p.vx)<20){p.rest=true;p.groundRev=this.terrainRev;p.vx=p.vy=0;}
         else {p.vy*=-.35;p.vx*=.62;p.spin*=.69;}
       }else p.vy=0;
       p.angle+=p.spin*dt;
       if(p.y>H+18){p.gone=true;p.rest=true;}
       if(p.age>6&&!p.rest){
         const floor=this.surface(p.x,p.y);
-        if(Number.isFinite(floor))p.y=floor-3;
+        if(Number.isFinite(floor))p.y=floor-sole;
         else p.gone=true;
-        p.rest=true;
+        p.rest=true;p.groundRev=this.terrainRev;
       }
     }
   }
@@ -1003,7 +1028,7 @@ export class Arena{
       else if(t.hp)this.updateSubmersion(t,dt,driving);
       if(Math.abs(t.y-oldY)+Math.abs(t.x-oldX)>.035)shifting=true;
     }
-    for(const t of this.tanks)if(!t.hp)this.breakTank(t);
+    for(const t of this.tanks)if(!t.hp)this.breakUnit(t);
     if(this.waterGroundRev!==this.terrainRev){this.water.terrainChanged();this.waterGroundRev=this.terrainRev;}
     this.water.update(dt);
     const knockout=this.squads?(!this.activeUnit.hp||this.hasLostTeam()):this.tanks.some(t=>!t.hp);

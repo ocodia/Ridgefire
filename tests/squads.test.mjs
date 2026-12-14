@@ -75,7 +75,7 @@ test('infantry move and use a grenade, bazooka or rifle within the active turn',
     assert.ok(a.startDrive());a.steer(1);const x=u.x;advance(a,.35);assert.ok(u.x>x);
     u.shell=type;
     const ammo=u.ammo[type];assert.ok(a.fire());assert.equal(a.phase,'shot');
-    if(type==='rifle'){assert.equal(a.bullets.length,1);assert.equal(a.burstQueue.length,7);assert.equal(a.shots.length,0);}
+    if(type==='rifle'){assert.equal(a.bullets.length,1);assert.equal(a.burstQueue.length,9);assert.equal(a.shots.length,0);}
     else{assert.equal(a.shots[0].type,type);assert.equal(u.ammo[type],ammo-1);}
     ready(a);assert.equal(a.player,1);
   }
@@ -151,7 +151,7 @@ test('rifle bullets travel on separate paths and the burst erodes soil',()=>{
   assert.ok(b.x>240&&b.y>299);
   assert.ok(a.bullets.length>1);
   assert.notEqual(a.bullets[0].vy,a.bullets[1].vy);
-  ready(a);assert.equal(a.shotSerial,8);
+  ready(a);assert.equal(a.shotSerial,10);
   assert.ok(a.ground.reduce((n,mat)=>n+Number(mat===1),0)<before);
 });
 
@@ -421,4 +421,28 @@ test('infantry can tunnel down and back up at an angle in either direction',()=>
     assert.equal(a.material(t.x,t.y-8),0);
     assert.equal(a.material(t.x,t.y+t.foot),1);
   }
+});
+
+test('the finishing burst scatters persistent infantry kit, once, before advancing the turn',()=>{
+  const a=map(),u=a.team(0)[2],e=a.team(1)[2];a.selectUnit(u.id);
+  u.x=240;u.y=307;u.angle=0;e.x=295;e.y=307;e.hp=4;
+  assert.ok(a.startDrive());assert.ok(a.fire());advance(a,.16);
+  assert.equal(e.hp,0);assert.equal(e.broken,true);
+  const parts=a.wreck.filter(p=>p.unit===e.id);
+  assert.equal(parts.length,7);
+  for(const type of ['helmet','pack','gear','boot'])assert.ok(parts.some(p=>p.part===type));
+  assert.ok(parts.every(p=>!p.rest));assert.equal(a.phase,'shot');
+  ready(a);assert.equal(a.shotSerial,10);
+  assert.ok(parts.every(p=>p.rest));assert.ok(parts.filter(p=>!p.gone).length>=5);
+  assert.equal(a.wreck.filter(p=>p.unit===e.id).length,parts.length);
+});
+test('tank knockouts scatter recognisable hull, tracks, barrel and road wheels',()=>{
+  const a=map(),t=a.team(1)[0];
+  a.startDrive();a.endDrive();a.hurt(t,100,t.x-40,t.y);
+  const parts=a.wreck.filter(p=>p.unit===t.id);
+  assert.equal(parts.length,18);
+  for(const type of ['hull','track','barrel','wheel','turret'])assert.ok(parts.some(p=>p.part===type));
+  ready(a);assert.ok(parts.every(p=>p.rest));
+  assert.ok(parts.filter(p=>!p.gone).length>=12);
+  assert.equal(a.wreck.filter(p=>p.unit===t.id).length,18);
 });
