@@ -3,51 +3,50 @@ import assert from 'node:assert/strict';
 import {Arena,N,M,C,H} from '../physics.mjs';
 const dt=1/120;
 const ticks=(a,d)=>{for(let i=0;i<d*120;i++)a.step(dt);};
-test('seeded maps have one or two varied lakes strictly between the spawns',()=>{
+test('seeded maps have varied lakes with finite water strictly between spawns',()=>{
   const lakeCounts=new Set(),volumes=new Set();
-  for(let i=0;i<70;i++){
+  for(let i=0;i<45;i++){
     const a=new Arena(i*821),b=new Arena(i*821),w=a.water;
-    assert.deepEqual(w.fill,b.water.fill);assert.ok(w.volume>20);
-    let count=0,was=false;
-    for(let x=0;x<N;x++){
-      let wet=false;
-      for(let y=0;y<M;y++)if(w.fill[y*N+x]>0){
-        assert.equal(a.ground[y*N+x],0);assert.ok(x*C>a.tanks[0].x+35&&x*C<a.tanks[1].x-35);
-        wet=true;
-      }
-      if(wet&&!was)count++;was=wet;
+    assert.deepEqual(w.pos,b.water.pos);assert.ok(w.volume>20);
+    assert.equal(w.diagnostics().solidHits,0);lakeCounts.add(w.seedAreas.length);volumes.add(w.volume);
+    for(let j=0;j<w.pos.length;j+=2){
+      assert.ok(w.pos[j]*w.scale>a.tanks[0].x+35&&w.pos[j]*w.scale<a.tanks[1].x-35);
     }
-    lakeCounts.add(count);volumes.add(w.volume);
   }
   assert.deepEqual([...lakeCounts].sort(),[1,2]);assert.ok(volumes.size>12);
 });
-test('an actual shell hitting a lake creates a wake, splash, smoke and a crater without losing water',()=>{
-  const a=new Arena(42), w=a.water, volume=w.volume;
-  const i=w.fill.findIndex((v,i)=>v===1&&w.fill[i+5]===1);
-  const x=((i%N)+5.5)*C,y=Math.floor(i/N)*C;
-  const ground=a.ground.reduce((n,v)=>n+v,0);
-  a.phase='shot';
-  a.shots.push({x,y:y-74,vx:0,vy:145,age:0,type:'he',owner:0});
-  a.wind=0;
+test('settled lake is level, a shell throws it into motion, and the same parcels flow back',()=>{
+  const a=new Arena(42),w=a.water,volume=w.volume;
+  const [lo,hi,y]=w.seedAreas[0],x=(lo+hi)/2;
+  const top=px=>{
+    for(let yy=y-90;yy<y+90;yy++)if(w.at(px,yy)>.35)return yy;
+    return Infinity;
+  };
+  ticks(a,3);const calm=top(x);
+  assert.ok(Math.abs(top(x-36)-top(x+36))<=4);
+  a.phase='shot';a.wind=0;
+  a.shots.push({x,y:y-80,vx:0,vy:130,age:0,type:'he',owner:0});
   for(let i=0;i<200&&a.shots.length;i++)a.step(dt);
-  assert.equal(a.shots.length,0);assert.ok(a.wake.length);assert.ok(a.smoke.length);assert.ok(w.spray.length);
-  assert.ok(a.ground.reduce((n,v)=>n+v,0)<ground);
-  ticks(a,4);
-  assert.ok(Math.abs(w.volume-volume)<.01);
-  assert.ok(w.fill.every((q,i)=>!a.ground[i]||q===0));
+  assert.equal(a.shots.length,0);assert.ok(a.wake.length);assert.ok(a.smoke.length);
+  assert.ok(top(x)-calm>=20);assert.ok(w.maxSpeed()>12);
+  ticks(a,2);
+  assert.ok(top(x)<calm+17);assert.equal(w.volume,volume);
+  assert.equal(w.diagnostics().solidHits,0);assert.equal(w.diagnostics().escapes,0);
 });
-test('water flows into a newly opened passage and is not trapped by new rock',()=>{
+test('PIC/FLIP water crosses a newly opened passage and is not trapped by new rock',()=>{
   const a=new Arena(42,{water:false}),w=a.water,g=a.ground;
   g.fill(0);g.fill(1,100*N);
-  for(let y=73;y<100;y++)g[y*N+120]=1;
-  w.pool(103,119,80);
-  a.phase='aim';const before=w.volume;
-  for(let y=85;y<99;y++)g[y*N+120]=0;
+  for(let y=66;y<100;y++)for(let i=120;i<123;i++)g[y*N+i]=1;
+  w.pool(103,119,75);w.finish();
+  const before=w.volume;
+  const beyond=()=>w.pos.filter((x,i)=>i%2===0&&x*w.scale>123*C).length;
+  assert.equal(beyond(),0);
+  for(let y=81;y<100;y++)for(let i=120;i<123;i++)g[y*N+i]=0;
   a.terrainRev++;
-  ticks(a,2);
-  assert.ok(w.at(123*C,98*C)>.1);
-  g[98*N+123]=1;a.terrainRev++;a.step(dt);
-  assert.equal(w.fill[98*N+123],0);assert.ok(Math.abs(w.volume-before)<.01);
+  ticks(a,4);
+  assert.ok(beyond()>60);
+  g[96*N+128]=1;a.terrainRev++;a.step(dt);
+  assert.equal(w.diagnostics().solidHits,0);assert.equal(w.volume,before);
 });
 test('wreck bursts once, remains visible, and delays the end of the game',()=>{
   const a=new Arena(300),victim=a.tanks[1];

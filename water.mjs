@@ -1,104 +1,124 @@
-export class Water {
+import {Fluid,NX,NY,STEP} from './sloshbox/solver.mjs';
+import {burst} from './sloshbox/burst.mjs';
+
+export const WATER_WIDTH=NX,WATER_HEIGHT=NY;
+const SPACING=.65,PAD=.28;
+const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
+
+// Game coordinates point down; Sloshbox coordinates point up. Keep cells square.
+export class Water extends Fluid {
   constructor(n,m,c,ground){
-    Object.assign(this,{n,m,c,ground});
-    this.fill=new Float32Array(n*m);
-    this.spray=[];this.pending=[];this.rev=0;this.clock=0;this.active=0;
+    super('calm');
+    Object.assign(this,{sceneW:n*c,sceneH:m*c,n,m,c,ground,scale:n*c/NX,clock:0,rev:0,idle:0,awake:false});
+    this.seedAreas=[];
+    this.count=0;
+    this.floor.fill(1);
+    // Collision uses the actual 2-D mask, not the reference tank's floor height.
+    this.syncTerrain(false);
   }
   pool(left,right,level){
-    for(let x=left;x<=right;x++)for(let y=level;y<this.m;y++){
-      const i=y*this.n+x;
-      if(this.ground[i])break;
-      this.fill[i]=1;
-    }
-    this.rev++;
+    this.seedAreas.push([left*this.c,(right+1)*this.c,level*this.c]);
   }
-  at(x,y){
-    const i=Math.floor(x/this.c),j=Math.floor(y/this.c);
-    return i>=0&&i<this.n&&j>=0&&j<this.m&&!this.ground[j*this.n+i]?this.fill[j*this.n+i]:0;
-  }
-  get volume(){
-    return this.fill.reduce((a,b)=>a+b,0)+this.spray.reduce((a,b)=>a+b.mass,0)+this.pending.reduce((a,b)=>a+b.mass,0);
-  }
-  // Give displaced volume a free cell, prioritising a return to the same column.
-  deposit(x,y,mass){
-    const c=this.c,n=this.n,m=this.m,g=this.ground,w=this.fill;
-    x=Math.min(n-1,Math.max(0,Math.floor(x/c)));y=Math.min(m-1,Math.max(0,Math.floor(y/c)));
-    for(let k=0;k<9&&mass>0;k++){
-      for(const i of k?[x-k,x+k]:[x]){
-        if(i<0||i>=n)continue;
-        for(let j=y;j>=0&&mass>0;j--){
-          const p=j*n+i;
-          if(g[p])continue;
-          const put=Math.min(mass,Math.max(0,1-w[p]));
-          w[p]+=put;mass-=put;
-          if(put)this.rev++;
+  finish(){
+    this.syncTerrain(false);
+    const pos=[];
+    for(const [lo,hi,level] of this.seedAreas){
+      const top=(this.sceneH-level)/this.scale+.52;
+      for(let x=Math.max(1+PAD,lo/this.scale+.48);x<Math.min(NX-1-PAD,hi/this.scale-.2);x+=SPACING){
+        let wet=false;
+        // Start at the common waterline and stop at the first terrain cell.
+        for(let y=top;y>1+PAD;y-=SPACING){
+          if(!this.open(x,y)){if(wet)break;continue;}
+          pos.push(x,y);wet=true;
         }
       }
     }
-    if(mass>1e-7)this.pending.push({x:x*c,y:y*c,mass});
+    this.pos=Float32Array.from(pos);
+    this.vel=new Float32Array(pos.length);
+    this.backupPos=new Float32Array(pos.length);this.backupVel=new Float32Array(pos.length);
+    this.count=this.initialCount=pos.length/2;this.initialMass=this.mass;
+    this.tag=new Uint8Array(this.count);this.next=new Int32Array(this.count);
+    this.lastOpen=new Int32Array(this.count);
+    this.rebuild();this.awake=this.count>0;
   }
-  terrainChanged(){
-    this.active=5;
-    const w=this.fill,g=this.ground;
-    const displaced=this.pending.splice(0);
-    for(let i=0;i<w.length;i++)if(g[i]&&w[i]>0){
-      displaced.push({x:(i%this.n)*this.c,y:Math.floor(i/this.n)*this.c,mass:w[i]});w[i]=0;
+  open(x,y,pad=PAD){
+    if(x-pad<1||x+pad>=NX-1||y-pad<1||y+pad>=NY-1)return false;
+    const l=Math.floor(x-pad)*NY,r=Math.floor(x+pad)*NY,b=Math.floor(y-pad),t=Math.floor(y+pad);
+    return !(this.solid[l+b]||this.solid[l+t]||this.solid[r+b]||this.solid[r+t]);
+  }
+  syncTerrain(repair=true){
+    const {solid,n,m,c,ground,scale,sceneH}=this;
+    for(let x=0;x<NX;x++)for(let y=0;y<NY;y++){
+      const col=Math.floor((x+.5)*scale/c),row=Math.floor((sceneH-(y+.5)*scale)/c);
+      solid[x*NY+y]=x===0||x===NX-1||y===0||y===NY-1||row>=0&&row<m&&ground[row*n+col]?1:0;
     }
-    for(const p of displaced)this.deposit(p.x,p.y,p.mass);
-    this.rev++;
+    if(repair&&this.count){this.collider(this.lastOpen,true);this.rebuild();this.wake();}
   }
-  burst(x,y,r,rand){
-    const c=this.c,n=this.n,m=this.m,w=this.fill;
-    let lifted=0;
-    for(let j=Math.max(0,Math.floor((y-r)/c));j<Math.min(m,1+Math.floor((y+r)/c));j++){
-      for(let i=Math.max(0,Math.floor((x-r)/c));i<Math.min(n,1+Math.floor((x+r)/c));i++){
-        const p=j*n+i,px=(i+.5)*c,py=(j+.5)*c,dx=px-x,dy=py-y,d=Math.hypot(dx,dy);
-        if(w[p]<.015||d>=r)continue;
-        const k=1-d/r,mass=w[p]*(.22+.73*k), vx=(dx/Math.max(4,d))*(75+120*k)+(rand()-.5)*42,
-          vy=-45-160*k-Math.max(0,-dy)*.7+rand()*30;
-        w[p]-=mass;lifted+=mass;
-        if(this.spray.length<520)this.spray.push({x:px,y:py,vx,vy,mass,age:0});
-        else this.pending.push({x:px,y:py,mass});
+  terrainChanged(){this.syncTerrain();}
+  wake(){this.awake=this.count>0;this.idle=0;}
+  rebuild(){this.toGrid();this.field=this.reconstruct();this.rev++;}
+  // Use Sloshbox's double collision per substep, with arbitrary Ridgefire walls.
+  collide(){this.collider(this.lastOpen);}
+  collider(cache,repair=false){
+    const {pos,vel}=this;
+    for(let i=0;i<this.count;i++){
+      const j=i*2,x=clamp(pos[j],1+PAD,NX-1-PAD-.001),y=clamp(pos[j+1],1+PAD,NY-1-PAD-.001);
+      let u=x,v=y;
+      if(!this.open(x,y)){
+        let best=Infinity;const ix=Math.floor(x),iy=Math.floor(y);
+        const limit=repair?Math.max(NX,NY):3;
+        for(let radius=0;radius<=limit;radius++){
+          for(let dx=-radius;dx<=radius;dx++)for(let dy=-radius;dy<=radius;dy++){
+            if(Math.max(Math.abs(dx),Math.abs(dy))!==radius)continue;
+            const a=ix+dx,b=iy+dy;
+            if(a<1||a>=NX-1||b<1||b>=NY-1||this.solid[a*NY+b])continue;
+            const px=clamp(x,a+PAD+.002,a+1-PAD-.002),py=clamp(y,b+PAD+.002,b+1-PAD-.002);
+            const d=(x-px)**2+(y-py)**2;
+            if(d<best){best=d;u=px;v=py;}
+          }
+          if(best<Infinity&&radius>=1&&best<radius*radius)break;
+        }
+        if(best===Infinity){
+          const k=cache[i],px=Math.floor(k/NY)+.5,py=k%NY+.5;
+          if(this.open(px,py)){u=px;v=py;}
+        }
       }
+      if(u!==pos[j]&&vel[j]*(u-pos[j])<0)vel[j]=0;
+      if(v!==pos[j+1]&&vel[j+1]*(v-pos[j+1])<0)vel[j+1]=0;
+      pos[j]=u;pos[j+1]=v;cache[i]=Math.floor(u)*NY+Math.floor(v);
     }
-    this.active=5;if(lifted)this.rev++;
-    return lifted;
   }
-  step(dt,solid){
-    let n=0;
-    for(const p of this.spray){
-      p.age+=dt;p.vy+=250*dt;
-      const x=Math.min(this.n*this.c-.1,Math.max(0,p.x+p.vx*dt)),y=p.y+p.vy*dt;
-      if(x===0||x>=this.n*this.c-.11)p.vx*=-.45;
-      if(y>=this.m*this.c||solid(x,y)||(p.age>.19&&p.vy>0&&this.at(x,y)>.74)||p.age>3.5){
-        this.deposit(p.x,p.y,p.mass);this.active=5;continue;
-      }
-      p.x=x;p.y=y;this.spray[n++]=p;
-    }
-    this.spray.length=n;
+  sampleFill(x,y){
+    const ix=Math.floor(x),iy=Math.floor(y);
+    if(!this.field||ix<1||ix>=NX-1||iy<1||iy>=NY-1)return 0;
+    const k=ix*NY+iy,tx=x-ix,ty=y-iy,f=this.field;
+    if(this.solid[k])return 0;
+    return ((f[k]*(1-tx)+f[k+NY]*tx)*(1-ty)+(f[k+1]*(1-tx)+f[k+NY+1]*tx)*ty)*this.particleVolume;
+  }
+  at(x,y){return this.sampleFill(x/this.scale,(this.sceneH-y)/this.scale);}
+  get volume(){return this.mass;}
+  burst(x,y,r){
+    if(!this.count)return 0;
+    const gx=x/this.scale,gy=(this.sceneH-y)/this.scale;
+    const strength=100*clamp((r/(this.scale*28))**(1/.85),.40,1);
+    const moved=burst(this,gx,gy,strength);
+    if(moved){this.collide();this.rebuild();this.wake();}
+    return moved;
+  }
+  track(x,y,vx){
+    if(!vx||this.at(x,y)<.18)return;
+    this.stir(x/this.scale,(this.sceneH-y)/this.scale,vx/this.scale,2,STEP,4.4);
+    this.wake();
+  }
+  update(dt){
+    if(!this.awake)return;
     this.clock+=dt;
-    if(this.clock<1/30)return;
-    this.clock-=1/30;
-    if(this.active<=0)return;
-    this.active-=1/30;
-    if(this.pending.length){const old=this.pending.splice(0);for(const p of old)this.deposit(p.x,p.y,p.mass);}
-    const w=this.fill,g=this.ground,cols=this.n,rows=this.m;
-    let moved=0;
-    // Two inexpensive local passes. Empty space below gets filled before sideways spreading.
-    for(let i=w.length-cols-1;i>=0;i--){
-      if(w[i]<.0001||g[i+cols])continue;
-      const d=Math.min(w[i],1-w[i+cols]);
-      if(d>.0001){w[i]-=d;w[i+cols]+=d;moved+=d;}
-    }
-    this.reverse=!this.reverse;
-    for(let y=rows-1;y>=0;y--){
-      for(let j=0;j<cols-1;j++){
-        const x=this.reverse?cols-2-j:j,i=y*cols+x;
-        const d=(w[i]-w[i+1])*.27;
-        if(Math.abs(d)<.0001||g[i]||g[i+1])continue;
-        w[i]-=d;w[i+1]+=d;moved+=Math.abs(d);
-      }
-    }
-    if(moved>.001)this.rev++;
+    if(this.clock<STEP-1e-8)return;
+    this.clock=Math.max(0,this.clock-STEP);
+    this.step();this.rebuild();
+    let sum=0;
+    for(let i=0;i<this.vel.length;i++)sum+=this.vel[i]*this.vel[i];
+    this.idle=sum/Math.max(1,this.count)<1.1?this.idle+STEP:0;
+    if(this.idle>1)this.awake=false;
   }
 }

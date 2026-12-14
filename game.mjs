@@ -1,33 +1,33 @@
+import {WATER_WIDTH,WATER_HEIGHT} from './water.mjs';
 import {Arena,W,H,C,N,M,G,types,seeded,clamp} from './physics.mjs';
 const $=id=>document.getElementById(id);
 const canvas=$('field'),ctx=canvas.getContext('2d',{alpha:false});
 const terrain=document.createElement('canvas'), backdrop=document.createElement('canvas');
 for(const c of [terrain,backdrop]){c.width=W;c.height=H;}
 const liquid=document.createElement('canvas'),cloud=document.createElement('canvas');
-liquid.width=N;liquid.height=M;cloud.width=24;cloud.height=24;
-const wet=liquid.getContext('2d'),cloudCtx=cloud.getContext('2d'),pixels=wet.createImageData(N,M);
+liquid.width=2*WATER_WIDTH;liquid.height=2*WATER_HEIGHT;cloud.width=24;cloud.height=24;
+const wet=liquid.getContext('2d'),cloudCtx=cloud.getContext('2d'),pixels=wet.createImageData(liquid.width,liquid.height);
 const glow=cloudCtx.createRadialGradient(12,12,1,12,12,12);
 glow.addColorStop(0,'#d5e6de');glow.addColorStop(.37,'#aebfcaac');glow.addColorStop(1,'#8093a000');
 cloudCtx.fillStyle=glow;cloudCtx.fillRect(0,0,24,24);
 let wetRev=-1;
 function paintWater(a){
-  const water=a.water,w=water.fill;
-  if(wetRev!==water.rev){
-    for(let i=0;i<w.length;i++){
-      const b=i*4,m=w[i];
-      if(m<.035||a.ground[i]){pixels.data[b+3]=0;continue;}
-      const edge=i<N||w[i-N]<.26;
-      pixels.data[b]=edge?105:24;pixels.data[b+1]=edge?229:130;pixels.data[b+2]=edge?217:158;
-      pixels.data[b+3]=Math.min(220,64+205*m);
+  const w=a.water;
+  if(!w.count)return;
+  if(wetRev!==w.rev){
+    const data=pixels.data, width=liquid.width,height=liquid.height;
+    for(let y=0,i=0;y<height;y++)for(let x=0;x<width;x++,i+=4){
+      const fx=(x+.5)/2,fy=WATER_HEIGHT-(y+.5)/2;
+      const amt=w.sampleFill(fx,fy);
+      if(amt<.28){data[i+3]=0;continue;}
+      const rim=amt<.66||w.sampleFill(fx,fy+1)<.28;
+      data[i]=rim?131:39;data[i+1]=rim?218:132;data[i+2]=rim?211:148;
+      data[i+3]=rim?244:238;
     }
-    wet.putImageData(pixels,0,0);wetRev=water.rev;
+    wet.putImageData(pixels,0,0);wetRev=w.rev;
   }
   ctx.save();ctx.imageSmoothingEnabled=false;
-  ctx.drawImage(liquid,0,0,W,H);ctx.fillStyle='#94f5e7';
-  for(const p of water.spray){
-    const size=p.mass>.55?4:p.mass>.33?3:2;
-    ctx.globalAlpha=Math.min(.94,.54+p.mass*.45);ctx.fillRect(Math.round(p.x),Math.round(p.y),size,size);
-  }
+  ctx.drawImage(liquid,0,H-WATER_HEIGHT*w.scale,W,WATER_HEIGHT*w.scale);
   ctx.restore();
 }
 function paintAir(a){
@@ -123,10 +123,11 @@ function paint(now){
     const x=((i*137+drift)%W+W)%W, y=36+(i*31)%162;
     ctx.fillRect(x,y,4+Math.abs(arena.wind)*2,1.1);
   }
+  paintWater(arena);
   ctx.drawImage(terrain,0,0);
   ctx.fillStyle='#447583';for(const b of arena.chunks)for(const [x,y] of b.cells)ctx.fillRect(x,y+b.dy,C,C);
   const a=arena, t=a.tanks[a.player];
-  paintWater(a);paintAir(a);
+  paintAir(a);
   if(a.phase==='aim'){
     const s=a.launch(t);ctx.fillStyle=colours[a.player];
     for(let i=1;i<=6;i++){
@@ -262,7 +263,8 @@ document.addEventListener('keydown',e=>{
   }
   if(!e.repeat&&e.code==='Space'&&!e.target.closest('button,input,select,summary,textarea,a')){e.preventDefault();fire();}
 });
-reset(Math.floor(Math.random()*0xffffffff));
+const replay=new URLSearchParams(location.search).get('seed');
+reset(replay!==null&&/^\d{1,10}$/.test(replay)?Number(replay):Math.floor(Math.random()*0xffffffff));
 let then=performance.now(),acc=0,lastTrail=0;
 function loop(now){
   acc=Math.min(.09,acc+(now-then)/1000);then=now;

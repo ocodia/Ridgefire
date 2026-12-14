@@ -48,6 +48,7 @@ export class Arena{
         this.water.pool(left,right,level);
       }
     }
+    this.water.finish();
     this.tanks=spawns.map((x,i)=>({x,y:this.surface(x)-8,vy:0,hp:100,i,angle:54,power:68,shell:'he',ammo:{dig:2,split:2},air:false,tilt:0}));
   }
   solid(x,y){
@@ -122,11 +123,10 @@ export class Arena{
       }
       if(lift>0)t.y-=lift;
     }
-    t.x=nx;
+    t.x=nx;this.water.track(nx,t.y+3,vx);
   }
   blast(x,y,type,secondary=false){
     const {radius,damage}=types[type], rad=secondary?radius*.76:radius;
-    this.water.burst(x,y,rad*1.37,this.fx);
     this.plume(x,y,secondary?11:26,rad, false);
     const rr=rad*rad;
     for(let j=Math.max(0,Math.floor((y-rad)/C));j<=Math.min(M-1,Math.floor((y+rad)/C));j++){
@@ -138,6 +138,8 @@ export class Arena{
       }
     }
     this.terrainRev++;
+    this.water.terrainChanged();this.waterGroundRev=this.terrainRev;
+    this.water.burst(x,y,rad*1.8);
     this.flashes.push({x,y,rad,life:.36});
     for(const t of this.tanks){
       if(t.hp<=0)continue;
@@ -331,7 +333,7 @@ export class Arena{
     }
     for(const t of this.tanks)if(!t.hp)this.breakTank(t);
     if(this.waterGroundRev!==this.terrainRev){this.water.terrainChanged();this.waterGroundRev=this.terrainRev;}
-    this.water.step(dt,(x,y)=>this.solid(x,y));
+    this.water.update(dt);
     if(this.phase==='drive'&&!this.tanks[this.player].hp)this.endDrive();
     if(this.phase==='shot'||this.phase==='rollout'){
       if(this.shots.length||this.chunks.length||this.wreck.some(p=>!p.rest)||this.tanks.some(t=>t.hp>0&&t.air)||(this.phase==='rollout'&&Math.abs(this.driveVx)>1))this.quiet=0;
