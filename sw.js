@@ -1,6 +1,6 @@
 const root = new URL('./', self.location.href);
-const key = 'ridgefire-webgpu-v12-' + root.pathname;
-const assets = ['./','./index.html','./style.css?v=12','./game.mjs?v=12','./motion-input.mjs?v=12','./gpu-scene.mjs?v=12','./gpu-scene.wgsl?v=12','./atmosphere.mjs?v=12','./sky.mjs?v=12','./rain.mjs?v=12','./physics.mjs?v=12','./water.mjs?v=12','./sloshbox/solver.mjs?v=12','./sloshbox/units.mjs?v=12','./sloshbox/burst.mjs?v=12','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png'].map(p => new URL(p,root).href);
+const key = 'ridgefire-webgpu-v16-' + root.pathname;
+const assets = ['./','./index.html','./style.css?v=16','./game.mjs?v=16','./motion-input.mjs?v=16','./gpu-scene.mjs?v=16','./gpu-scene.wgsl?v=16','./atmosphere.mjs?v=16','./sky.mjs?v=16','./rain.mjs?v=16','./physics.mjs?v=16','./water.mjs?v=16','./sloshbox/solver.mjs?v=16','./sloshbox/units.mjs?v=16','./sloshbox/burst.mjs?v=16','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png'].map(p => new URL(p,root).href);
 
 self.addEventListener('install', e => e.waitUntil((async () => {
   const cache = await caches.open(key);

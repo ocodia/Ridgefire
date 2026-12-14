@@ -1,10 +1,10 @@
-import {bindMotionInputs} from './motion-input.mjs?v=12';
-import {GpuScene} from './gpu-scene.mjs?v=12';
-import {Rain} from './rain.mjs?v=12';
-import {Atmosphere} from './atmosphere.mjs?v=12';
-import {Sky} from './sky.mjs?v=12';
-import {WATER_WIDTH,WATER_HEIGHT} from './water.mjs?v=12';
-import {Arena,W,H,C,N,M,G,DRIVE_SECONDS,normaliseTurnSeconds,HELI_FUEL,HELI_HP,TANKS_PER_TEAM,tankTrackPose,types,strikeColumns,seeded,clamp} from './physics.mjs?v=12';
+import {bindMotionInputs} from './motion-input.mjs?v=16';
+import {GpuScene} from './gpu-scene.mjs?v=16';
+import {Rain} from './rain.mjs?v=16';
+import {Atmosphere} from './atmosphere.mjs?v=16';
+import {Sky} from './sky.mjs?v=16';
+import {WATER_WIDTH,WATER_HEIGHT} from './water.mjs?v=16';
+import {Arena,W,H,C,N,M,G,DRIVE_SECONDS,normaliseTurnSeconds,HELI_FUEL,HELI_HP,TANKS_PER_TEAM,tankTrackPose,types,strikeColumns,seeded,clamp} from './physics.mjs?v=16';
 const $=id=>document.getElementById(id);
 const canvas=$('field'),ctx=canvas.getContext('2d',{alpha:true});
 const gpuCanvas=$('gpuScene'),query=new URLSearchParams(location.search);
@@ -85,7 +85,7 @@ function chooseFieldUnit({x,y,scale},touch){
   const padding=Math.min(21,(touch?10:4)/scale);
   let best=null,score=Infinity;
   for(const u of arena.tanks){
-    if(!u.hp||u.broken)continue;
+    if(!u.hp||u.broken||u.carriedBy!=null)continue;
     const tank=u.kind==='tank';
     const bodyY=tank?tankTrackPose(u,(px,from)=>arena.surface(px,from)).y:u.y;
     if(bodyY>H+20)continue;
@@ -290,6 +290,7 @@ function infantry(t,active){
   if(t.broken||t.y>=H+16)return;
   const colour=colours[t.i],facing=t.facing,step=t.hopping?facing*2.4:Math.sin((t.roll??0)*.42)*3;
   ctx.save();ctx.translate(Math.round(t.x),Math.round(t.y));
+  if(t.blastAir&&t.blastAngle&&!reduced.matches){ctx.translate(0,-9);ctx.rotate(t.blastAngle);ctx.translate(0,9);}
   ctx.strokeStyle=colour;ctx.fillStyle='#122a37';ctx.lineWidth=1.7;ctx.lineCap='round';
   ctx.beginPath();ctx.roundRect(-3.5,-13,7,9,2);ctx.fill();ctx.stroke();
   ctx.beginPath();ctx.moveTo(-2,-5);ctx.lineTo(-3+step,0);ctx.moveTo(2,-5);ctx.lineTo(3-step,0);ctx.stroke();
@@ -435,6 +436,13 @@ function paint(now,dt){
   }
   ctx.restore();
   // Keep the controlled unit visible when two units cross or share a spot.
+  for(const h of a.tanks){
+    const passenger=h.rope?a.tanks[h.rope.unit]:h===t&&a.phase==='drive'?a.ropeTarget(h):null;
+    if(!passenger)continue;
+    ctx.save();ctx.strokeStyle=h.rope?'#c4beaa':colours[h.i];ctx.lineWidth=1.3;
+    if(!h.rope){ctx.setLineDash([3,3]);ctx.globalAlpha=.72;}
+    ctx.beginPath();ctx.moveTo(h.x,h.y+7);ctx.lineTo(passenger.x,passenger.y-11);ctx.stroke();ctx.restore();
+  }
   const paintUnit=p=>p.kind==='tank'?tank:p.kind==='helicopter'?helicopter:infantry;
   for(const p of a.tanks)if(p!==t)paintUnit(p)(p,false,time);
   paintUnit(t)(t,a.phase==='aim'||a.phase==='drive',time);
@@ -501,6 +509,12 @@ function paint(now,dt){
     ctx.fillStyle=s.type==='grenade'?'#a2dd9d':s.type==='airburst'?'#ffe4b1':s.type==='fireDrop'?'#ff7256':'#ffb470';ctx.fillRect(s.x-size,s.y-size,size*2,size*2);
     ctx.fillStyle='#fff4d1';ctx.fillRect(s.x-1,s.y-1,2,2);
   }
+  for(const p of a.splatter){
+    if(p.x<camera-8||p.x>camera+viewW+8)continue;
+    ctx.globalAlpha=Math.min(1,p.life*1.8)*(p.wet?.48:p.rest?.65:1);
+    ctx.fillStyle=p.colour;
+    ctx.fillRect(Math.round(p.x),Math.round(p.y),p.rest&&!p.chunk?p.size+2:p.size,p.rest&&!p.chunk?1:p.size);
+  }
   for(const p of a.dust){ctx.fillStyle=materialColours[p.material]??(p.size===2?'#ffce89':'#91d7cc');ctx.globalAlpha=Math.min(1,p.life*2.5);ctx.fillRect(p.x,p.y,p.size,p.size);}
   ctx.globalAlpha=1;
   for(const f of a.flashes){
@@ -556,8 +570,15 @@ function hud(){
   const t=arena.activeUnit,running=arena.phase==='drive',flying=running&&t.kind==='helicopter';
   $('flightKeys').hidden=!flying;
   $('flightReadout').hidden=!flying;
+  $('ropeControls').hidden=!flying;
   if(flying){
-    const fuel='Fuel '+Math.ceil(t.fuel/HELI_FUEL*100)+'%'+(t.landed?' · Landed':'');
+    const passenger=t.rope?arena.tanks[t.rope.unit]:null;
+    const target=arena.ropeTarget(t);
+    const button=$('ropeAction'),label=passenger?'DROP':'PICK UP';
+    if(button.textContent!==label)button.textContent=label;
+    button.disabled=!passenger&&!target;
+    button.title=passenger?'Drop passenger (G)':target?'Pick up '+unitName(target)+' (G)':'Hover above friendly infantry to pick them up';
+    const fuel='Fuel '+Math.ceil(t.fuel/HELI_FUEL*100)+'%'+(t.landed?' · Landed':'')+(passenger?' · Carrying '+unitLabel(passenger):target?' · '+unitLabel(target)+' in reach':'');
     if($('flightReadout').textContent!==fuel)$('flightReadout').textContent=fuel;
     const stock=[t.id,t.ammo.heliMissile,t.ammo.heliBomb,t.serviceSerial].join(':');
     if(stock!==seenFlightStock){seenFlightStock=stock;controls();}
@@ -582,7 +603,7 @@ function hud(){
   if(running){
     const next=arena.driveTime.toFixed(1)+'s';
     if($('driveTime').textContent!==next){$('driveTime').textContent=next;$('driveGauge').value=arena.driveTime;}
-    const tip=arena.charge?'Dynamite: '+Math.ceil(arena.charge.left)+'s. Move clear.':targeting?'Click the map or move the Target slider. Call uses your turn.':building?(currentBuildPlan().reason||'Set angle and length. Place uses your turn.'):flying?(t.fuel<=0?'Fuel empty. The helicopter is descending.':t.landed?'Hold Rise to take off. One attack ends the turn.':'Fire once, or land on your helipad to resupply and end the turn.'):t.submerged?'Submerged! Reach air before ending the turn.':t.kind==='tank'?'Hold left or right to drive and grind through soil and buildings.':t.swimming?'Swimming. Hold Down to dive; release to rise.':arena.digMode?'Dig mode: hold left or right to cut through soil or walls. Add up or down to angle the cut.':t.shell==='dynamite'?'Plant at your feet, then move clear before the five-second fuse runs out.':'Up to hop. E toggles Dig mode.';
+    const tip=arena.charge?'Dynamite: '+Math.ceil(arena.charge.left)+'s. Move clear.':targeting?'Click the map or move the Target slider. Call uses your turn.':building?(currentBuildPlan().reason||'Set angle and length. Place uses your turn.'):flying?(t.fuel<=0?'Fuel empty. The helicopter is descending.':t.landed?'Hold Rise to take off. One attack ends the turn.':t.rope?'Drop now, or end the turn to keep carrying.':'Hover above friendly infantry to pick them up (G). Land on the helipad to resupply.'):t.submerged?'Submerged! Reach air before ending the turn.':t.kind==='tank'?'Hold left or right to drive and grind through soil and buildings.':t.swimming?'Swimming. Hold Down to dive; release to rise.':arena.digMode?'Dig mode: hold left or right to cut through soil or walls. Add up or down to angle the cut.':t.shell==='dynamite'?'Plant at your feet, then move clear before the five-second fuse runs out.':'Up to hop. E toggles Dig mode.';
     if($('tip').textContent!==tip)$('tip').textContent=tip;
   }
   const hopDisabled=!running||!arena.canHop();
@@ -603,12 +624,12 @@ function hud(){
   const ready=arena.phase==='aim';
   for(const u of arena.tanks){
     const node=document.querySelector('[data-unit="'+u.id+'"]'),hp=u.hp/(u.kind==='tank'?100:u.kind==='helicopter'?HELI_HP:60);
-    const label='P'+(u.i+1)+' · '+unitName(u)+' · '+u.hp+' HP';
+    const label='P'+(u.i+1)+' · '+unitName(u)+' · '+u.hp+' HP'+(u.carriedBy!=null?' · On rope':'');
     if(node.title!==label){
       node.title=label;node.setAttribute('aria-label',label);
       node.style.setProperty('--hp',hp*100+'%');node.classList.toggle('wrecked',!u.hp);
     }
-    const selected=u===t&&arena.phase!=='over',disabled=!ready||u.i!==arena.player||!u.hp;
+    const selected=u===t&&arena.phase!=='over',disabled=!ready||u.i!==arena.player||!u.hp||u.carriedBy!=null;
     if(node.disabled!==disabled)node.disabled=disabled;
     node.classList.toggle('selected',selected);
     if(node.getAttribute('aria-pressed')!==String(selected))node.setAttribute('aria-pressed',String(selected));
@@ -703,6 +724,7 @@ function steering(key,dir){
   applySteering();
 }
 $('drive').addEventListener('click',()=>{if(arena.startDrive())hud();});
+$('ropeAction').addEventListener('click',()=>{if(arena.toggleRope())hud();});
 function setStrikeTarget(x){
   const slider=$('strikeTarget');
   slider.value=4*Math.round(clamp(x,0,W)/4);
@@ -836,6 +858,7 @@ document.addEventListener('keydown',e=>{
   }
   if(arena.phase==='drive'&&!e.target.closest('input,select')){
     if(arena.activeUnit.kind==='helicopter'&&pitchKeys[e.code]){e.preventDefault();if(!e.repeat)flight(e.code,pitchKeys[e.code]);return;}
+    if(e.code==='KeyG'&&arena.activeUnit.kind==='helicopter'){e.preventDefault();if(!e.repeat&&arena.toggleRope())hud();return;}
     if(e.code==='KeyR'){e.preventDefault();if(!e.repeat)toggleStrike();return;}
     if(e.code==='Escape'&&arena.strikeMode){e.preventDefault();toggleStrike();return;}
     if(e.code==='KeyB'){e.preventDefault();if(!e.repeat)toggleBuild();return;}

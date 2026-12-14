@@ -1,5 +1,5 @@
-import {NX,NY} from './solver.mjs?v=12';
-import {METRES_PER_CELL as DX} from './units.mjs?v=12';
+import {NX,NY} from './solver.mjs?v=16';
+import {METRES_PER_CELL as DX} from './units.mjs?v=16';
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 export function blastRadius(power){return .70*clamp(power/100,0,1)**.85/DX;}
 

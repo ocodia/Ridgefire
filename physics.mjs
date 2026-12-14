@@ -1,4 +1,4 @@
-import {Water} from './water.mjs?v=12';
+import {Water} from './water.mjs?v=16';
 export const W=2880,H=512,C=4,N=W/C,M=H/C,G=218;
 export const DRIVE_SECONDS=30,MIN_TURN_SECONDS=10,MAX_TURN_SECONDS=120;
 export function normaliseTurnSeconds(value){
@@ -6,6 +6,9 @@ export function normaliseTurnSeconds(value){
 }
 export const TANKS_PER_TEAM=2,INFANTRY_PER_TEAM=6,SQUAD_SIZE=TANKS_PER_TEAM+INFANTRY_PER_TEAM+1;
 export const HELI_FUEL=55,HELI_HP=80,HELIPAD=9;
+const ROPE_REACH=76,INFANTRY_FATAL_IMPACT=240;
+// Relative gameplay weight, not real-world masses or blast units.
+const BLAST_WEIGHT={infantry:1,helicopter:2.5,tank:4.5};
 export const DROWN_RATE=4;
 const FLAME_REACH=132,FLAME_TIME=.27;
 // Arcade HP per second at full heat; infantry can escape a brief exposure.
@@ -81,7 +84,7 @@ export class Arena{
 
     this.charge=null;this.airCalls=[2,2];this.fires=[];this.airImpacts=[];
     this.structureFires=new Map();this.structureFireClock=0;this.caveIns=new Set();this.tunnelPosts=new Map();
-    this.chunks=[];this.dust=[];this.flashes=[];this.shots=[];this.smoke=[];this.wake=[];this.wreck=[];this.chips=[];
+    this.chunks=[];this.dust=[];this.flashes=[];this.shots=[];this.smoke=[];this.wake=[];this.wreck=[];this.chips=[];this.splatter=[];
     this.water=new Water(N,M,C,this.ground);this.waterGroundRev=0;
     this.chipRandom=seeded(seed^0x5380c2);
     this.trackRandom=seeded(seed^0x3bc971);this.bubbles=[];
@@ -149,7 +152,7 @@ export class Arena{
   }
   selectUnit(id){
     if(!this.squads||this.phase!=='aim')return false;
-    const unit=this.tanks.find(t=>t.id===id&&t.i===this.player&&t.hp>0);
+    const unit=this.tanks.find(t=>t.id===id&&t.i===this.player&&t.hp>0&&t.carriedBy==null);
     if(!unit)return false;
     this.turnCursor[this.player]=unit.slot;
     return true;
@@ -161,12 +164,12 @@ export class Arena{
       const units=this.team(this.player),from=this.turnCursor[this.player];
       for(let j=1;j<=units.length;j++){
         const slot=(from+j)%units.length;
-        if(units[slot].hp>0){this.turnCursor[this.player]=slot;break;}
+        if(units[slot].hp>0&&units[slot].carriedBy==null){this.turnCursor[this.player]=slot;break;}
       }
       const other=1-this.player,roster=this.team(other);
       for(let j=0;j<roster.length;j++){
         const slot=(this.turnCursor[other]+j)%roster.length;
-        if(roster[slot].hp>0){this.turnCursor[other]=slot;break;}
+        if(roster[slot].hp>0&&roster[slot].carriedBy==null){this.turnCursor[other]=slot;break;}
       }
     }
     this.player=1-this.player;this.wind=this.nextWind(this.wind);this.phase='aim';
@@ -444,10 +447,10 @@ export class Arena{
     }
     return 1;
   }
-  hurt(t,damage,x,y){
+  hurt(t,damage,x,y,effect="hit"){
     if(!t.hp)return;
     const hp=t.hp;t.hp=Math.max(0,t.hp-damage);
-    if(!t.hp)this.breakUnit(t,x,y);
+    if(!t.hp)this.breakUnit(t,x,y,effect);
     else if(t.kind==='tank')this.chipTank(t,x,hp-t.hp);
     else for(let j=0;j<4&&this.dust.length<420;j++)this.grit(t.x,t.y-8,(t.x-x)*2,-28);
   }
@@ -803,7 +806,7 @@ export class Arena{
       else if(mat){if(this.chipSurface(x,y,mat,b.vx))broke=true;}
       else if(tree)this.damageTree(tree,1,Math.sign(b.vx));
       else if(wet)this.water.chipSplash(x,y,Math.sign(b.vx));
-      else if(victim)this.hurt(victim,types.rifle.damage,x-Math.sign(b.vx)*9,y);
+      else if(victim)this.hurt(victim,types.rifle.damage,x-Math.sign(b.vx)*9,y,"rifle");
     }
     this.bullets.length=alive;
     if(broke)this.detach();
@@ -825,7 +828,7 @@ export class Arena{
     this.ground[k]=0;this.terrainRev++;return true;
   }
   startDrive(){
-    if(this.phase!=='aim'||!this.activeUnit.hp)return false;
+    if(this.phase!=='aim'||!this.activeUnit.hp||this.activeUnit.carriedBy!=null)return false;
     this.strikeMode=false;this.buildMode=false;this.buildAngle=0;this.buildLength=96;
     this.activeUnit.digging=false;this.digMode=false;this.digDown=false;this.digUp=false;this.digGrade=null;this.trenchClock=0;this.tunnel=null;this.tunnelDir=0;
     this.swimDown=false;this.phase='drive'; this.driveTime=this.turnSeconds;this.driveBudget=this.turnSeconds;this.flightY=0; this.driveDir=0; this.driveVx=0; this.quiet=0; this.trackBite=0; this.trackDust=0; this.crushClock=0; this.crushColumn=-1;
@@ -837,8 +840,69 @@ export class Arena{
   padReady(pad){
     return [-8,0,8].every(dx=>this.material(pad.x+dx,pad.y)===HELIPAD);
   }
-  fly(t,dt){
-    const throttle=this.flightY||0,dir=this.driveDir;
+  ropeTarget(h=this.activeUnit){
+    if(h.kind!=='helicopter'||!h.hp||h.landed||h.rope)return null;
+    let target=null,best=Infinity;
+    for(const t of this.team(h.i)){
+      if(t.kind!=='infantry'||!t.hp||t.carriedBy!=null)continue;
+      const dx=t.x-h.x,dy=t.y-11-(h.y+7),d=Math.hypot(dx,dy);
+      if(dy<6||Math.abs(dx)>20||d>ROPE_REACH||d>=best)continue;
+      const steps=Math.ceil(d/2);
+      let clear=true;
+      for(let i=1;i<=steps;i++)if(this.solid(h.x+dx*i/steps,h.y+7+dy*i/steps)){clear=false;break;}
+      if(clear){target=t;best=d;}
+    }
+    return target;
+  }
+  toggleRope(){
+    const h=this.activeUnit;
+    if(this.phase!=='drive'||h.kind!=='helicopter'||!h.hp)return false;
+    if(h.rope){this.releaseRope(h);return true;}
+    const t=this.ropeTarget(h);
+    if(!t)return false;
+    const dx=t.x-h.x,dy=t.y-11-(h.y+7);
+    h.rope={unit:t.id,angle:Math.atan2(dx,dy),spin:0,length:Math.hypot(dx,dy),lastVx:h.vx,lastVy:h.vy,vx:0,vy:0};
+    t.carriedBy=h.id;t.air=true;t.hopping=t.waterHop=t.swimming=t.submerged=t.digging=false;
+    t.tilt=t.vy=t.drown=0;t.rideY=null;
+    return true;
+  }
+  releaseRope(h){
+    const rope=h.rope;
+    if(!rope)return;
+    const t=this.tanks[rope.unit];h.rope=null;
+    if(!t)return;
+    t.carriedBy=null;
+    if(t.hp){
+      t.air=true;t.dropVx=clamp(rope.vx,-135,135);t.vy=clamp(rope.vy,-85,125);
+    }
+  }
+  swingRope(h,dt){
+    const rope=h.rope;
+    if(!rope)return;
+    const t=this.tanks[rope.unit];
+    if(!t?.hp||!h.hp){this.releaseRope(h);return;}
+    const ax=clamp((h.vx-rope.lastVx)/dt,-260,260);
+    const ay=clamp((h.vy-rope.lastVy)/dt,-150,150);
+    const length=Math.max(20,rope.length);
+    rope.spin+=(-(G-ay)*Math.sin(rope.angle)/length-ax*Math.cos(rope.angle)/length-1.7*rope.spin)*dt;
+    rope.angle=clamp(rope.angle+rope.spin*dt,-1.04,1.04);
+    if(Math.abs(rope.angle)===1.04)rope.spin*=.55;
+    rope.lastVx=h.vx;rope.lastVy=h.vy;
+    rope.length+=(ROPE_REACH-rope.length)*(1-Math.exp(-2*dt));
+    const dx=Math.sin(rope.angle),dy=Math.cos(rope.angle);
+    let x=h.x,y=h.y+7;
+    // Reel in against terrain instead of passing the rope through walls or roofs.
+    for(let d=2;d<=rope.length;d+=2){
+      const px=h.x+dx*d,py=h.y+7+dy*d;
+      if(px<4||px>W-4||[-3,0,3].some(s=>this.solid(px+s,py-6)||this.solid(px+s,py+12)))break;
+      x=px;y=py;
+    }
+    y+=11;
+    rope.vx=clamp((x-t.x)/dt,-150,150);rope.vy=clamp((y-t.y)/dt,-145,145);
+    t.x=x;t.y=y;
+  }
+  fly(t,dt,drift=false){
+    const throttle=drift?0:this.flightY||0,dir=drift?0:this.driveDir;
     const feet=t.y+t.foot;
     const probes=[-12,0,12];
     if(t.landed){
@@ -846,7 +910,7 @@ export class Arena{
       else return;
     }
     const powered=t.fuel>0;
-    if(powered)t.fuel=Math.max(0,t.fuel-dt);
+    if(powered&&!drift)t.fuel=Math.max(0,t.fuel-dt);
     const target=powered?dir*120:0;
     t.vx+=clamp(target-t.vx,-175*dt,175*dt);
     if(dir&&Math.abs(t.vx)>8)t.facing=Math.sign(t.vx);
@@ -865,7 +929,7 @@ export class Arena{
         const impact=t.vy;t.y=floor-t.foot;t.vx=t.vy=t.tilt=0;t.landed=true;t.air=false;
         if(impact>105)this.hurt(t,Math.ceil((impact-90)*.40),t.x,t.y);
         const pad=this.helipads[t.i];
-        if(t.hp&&pad&&Math.abs(t.x-pad.x)<=11&&floor===pad.y&&this.padReady(pad)){
+        if(!drift&&t.hp&&pad&&Math.abs(t.x-pad.x)<=11&&floor===pad.y&&this.padReady(pad)){
           t.fuel=HELI_FUEL;t.ammo.heliMissile=3;t.ammo.heliBomb=2;t.serviceSerial++;
           this.endDrive();
         }
@@ -1020,7 +1084,7 @@ export class Arena{
     if(this.phase!=='drive')return false;
     this.activeUnit.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;this.digUp=false;this.buildMode=false;this.strikeMode=false;
     const t=this.activeUnit;
-    if(t.kind==='helicopter'){t.vx=t.vy=t.tilt=0;this.flightY=0;}
+    if(t.kind==='helicopter'){if(!t.blastDrift)t.vx=t.vy=t.tilt=0;this.flightY=0;}
     this.phase='rollout'; this.driveDir=0; this.quiet=0; return true;
   }
   driveTank(t,dt){
@@ -1030,6 +1094,7 @@ export class Arena{
     }
     if(t.kind==='helicopter'){if(t.hp&&this.phase==='drive')this.fly(t,dt);return;}
     if(!t.hp){this.endDrive();this.driveVx=0;return;}
+    if(t.blastAir){this.driveVx=0;return;}
     if(t.kind==='infantry'){this.walk(t,dt);return;}
     if(this.squads&&this.phase==='rollout'&&(t.swimming||t.submerged)){this.driveVx=0;return;}
     const dir=this.driveDir;
@@ -1345,6 +1410,40 @@ export class Arena{
     }
     this.bubbles.length=n;
   }
+  blastPush(t,x,y,radius,secondary,cover){
+    const dx=t.x-x,dy=t.y-(t.kind==='helicopter'?0:t.kind==='tank'?4:8)-y;
+    const distance=Math.hypot(dx,dy);
+    if(distance>=radius)return;
+    const fraction=1-distance/radius;
+    const infantry=t.kind==='infantry',size=radius/49;
+    // A strong launch across the whole visible ring, with a softer last few
+    // pixels. Vehicle balance and the damage falloff are unchanged.
+    const launch=infantry?490*size**1.8*Math.sqrt(fraction):315*size**2*fraction**1.25;
+    const kick=launch*(secondary?.65:1)*cover/BLAST_WEIGHT[t.kind??'tank'];
+    if(kick<4)return;
+    const dirX=dx/Math.max(distance,5),dirY=dy/Math.max(distance,5);
+    const vx=kick*dirX;
+    const vy=-kick*(infantry?clamp(.65-.33*dirY,.50,.9):clamp(.47-.52*dirY,.30,.9));
+    if(t.carriedBy!=null){
+      const rope=this.tanks[t.carriedBy]?.rope;
+      if(rope)rope.spin=clamp(rope.spin+vx/Math.max(20,rope.length),-5,5);
+      return;
+    }
+    t.air=true;t.rideY=null;
+    if(t.kind==='helicopter'){
+      t.landed=false;t.blastDrift=true;
+      t.vx=clamp(t.vx+vx,-160,160);t.vy=clamp(t.vy+vy,-160,110);
+      return;
+    }
+    t.blastAir=t.hopping=true;t.swimming=t.digging=false;
+    const limit=infantry?345:245;
+    t.dropVx=clamp((t.dropVx??0)+vx,-limit,limit);
+    t.vy=clamp(t.vy+vy,infantry?-158:-205,135);
+    if(infantry){
+      t.blastAngle=t.blastAngle??0;
+      t.blastSpin=(Math.sign(dx)||t.facing)*clamp(kick*.024,3,11);
+    }
+  }
   blast(x,y,type,secondary=false,directHit=null){
     const {radius,damage}=types[type], rad=secondary?radius*.76:radius;
     this.plume(x,y,secondary?11:26,rad, false);
@@ -1390,6 +1489,7 @@ export class Arena{
         const grenadeInfantry=type==='grenade'&&t.kind==='infantry';
         this.hurt(t,grenadeInfantry?Math.ceil(Math.min(54,splash*INFANTRY_GRENADE_SPLASH)):Math.ceil(splash),x,y);
       }
+      if(t.hp)this.blastPush(t,x,y,rad,secondary,cover?.[t.id]??1);
     }
     if(type==='dig'&&!secondary)this.blast(x,y+39,'dig',true);
     else this.detach();
@@ -1434,11 +1534,42 @@ export class Arena{
         size:4+r()*12,life,max:life,spin:r()*8,fire});
     }
   }
-  breakUnit(t,x=t.x,y=t.y){
+  infantrySplash(t,x,y,effect){
+    const hard=effect==="fall",r=this.fx,push=hard?(t.dropVx??0)*.35:clamp((t.x-x)*3,-65,65);
+    const py=hard?t.y-1:t.y-8;
+    for(let j=0;j<(hard?26:18)&&this.splatter.length<300;j++){
+      const chunk=j%4===0;
+      this.splatter.push({
+        x:t.x+(r()-.5)*6,y:py+(r()-.5)*3,
+        vx:(r()-.5)*(hard?220:160)+push,vy:-(18+r()*(hard?105:70)),
+        life:1.5+r()*.85,size:chunk?3:1+Math.floor(r()*2),chunk,
+        colour:chunk?'#81364e':r()<.3?'#ff626e':'#c43858',
+      });
+    }
+  }
+  tickSplatter(dt){
+    for(const p of this.splatter){
+      p.life-=dt;
+      if(p.rest||p.life<=0)continue;
+      const wet=this.water.at(p.x,p.y)>.3;
+      p.vy+=G*(wet?.12:1.32)*dt;
+      if(wet){const drag=Math.exp(-5*dt);p.vx*=drag;p.vy*=drag;p.life-=dt*1.4;p.wet=true;}
+      const x=p.x+p.vx*dt,y=p.y+p.vy*dt;
+      if(!this.solid(x,y)){p.x=x;p.y=y;continue;}
+      if(p.chunk&&p.vy>36&&!p.bounced){
+        p.bounced=true;p.vx*=.45;p.vy*=-.27;
+      }else{p.rest=true;p.vx=p.vy=0;p.life=Math.min(p.life,1.35);}
+    }
+    this.splatter=this.splatter.filter(p=>p.life>0&&p.y<H);
+  }
+  breakUnit(t,x=t.x,y=t.y,effect=null){
     if(t.broken)return;
     t.broken=true;
+    if(t.rope)this.releaseRope(t);
+    if(t.carriedBy!=null){const h=this.tanks[t.carriedBy];if(h)this.releaseRope(h);}
     if(t.y>=H+8||t.x<0||t.x>=W)return;
     const r=this.fx,inf=t.kind==='infantry',team=t.i?'#e97f9d':'#62c9bb';
+    if(inf&&effect)this.infantrySplash(t,x,y,effect);
     const push=clamp((t.x-x)*1.8,-48,48),lift=y>t.y?9:0;
     const emit=(part,ox,oy,w,h,colour,spread,kick,angle=0)=>{
       const px=clamp(t.x+ox*t.facing,2,W-2),py=t.y+oy;
@@ -1583,6 +1714,7 @@ export class Arena{
     this.updateFlames(dt);
     this.updateChips(dt);
     this.moveBubbles(dt);
+    if(this.splatter.length)this.tickSplatter(dt);
     for(const f of this.flashes)f.life-=dt;
     this.flashes=this.flashes.filter(f=>f.life>0);
     for(const d of this.dust){
@@ -1690,15 +1822,26 @@ export class Arena{
     });
     const waiting=this.phase==='aim',drivePhase=this.phase==='drive'||this.phase==='rollout';
     if(drivePhase)this.driveTank(this.activeUnit,dt);
+    for(const h of this.tanks){
+      if(h.hp&&h.blastDrift){
+        if(this.phase!=='drive'||h!==this.activeUnit)this.fly(h,dt,true);
+        if(h.landed||Math.abs(h.vx)+Math.abs(h.vy)<2){
+          h.blastDrift=false;
+          if(this.phase!=='drive'||h!==this.activeUnit)h.vx=h.vy=0;
+        }
+      }
+      if(h.rope)this.swingRope(h,dt);
+    }
     let shifting=false;
     for(const t of this.tanks){
       if(t.kind==='helicopter'){this.rotorWash(t,dt);continue;}
-      if(t.hp<=0)continue;
+      if(t.hp<=0||t.carriedBy!=null)continue;
       if(t.kind==='infantry'&&(!t.hopping||t.vy>=0)){
         const line=this.unitWaterline(t);
         if(line!==null){
           const oldY=t.y;
           this.floatUnit(t,line,dt);
+          t.dropVx=null;t.blastAir=false;t.blastAngle=0;
           // Give the acting infantry time to float clear, unless a ceiling
           // actually stops their ascent.
           if(t===this.activeUnit&&t.submerged&&t.y<oldY-.015)shifting=true;
@@ -1706,13 +1849,20 @@ export class Arena{
         }
       }
       t.swimming=false;
-      if(waiting){
+      if(waiting&&t.dropVx==null){
         // Weather and water still run, but aiming time cannot move a parked
         // tank or cost it health. Resume physics on a committed action.
         this.updateSubmersion(t,dt,false);
         continue;
       }
       const oldX=t.x,oldY=t.y;
+      if(t.blastAir&&t.kind==='infantry')t.blastAngle=(t.blastAngle+t.blastSpin*dt)%(2*Math.PI);
+      if(t.dropVx!=null){
+        const tank=t.kind!=='infantry',span=tank?12:3;
+        const next=clamp(t.x+t.dropVx*dt,span+1,W-span-1),front=next+Math.sign(t.dropVx)*span;
+        if((tank?[-12,-4,4]:[-19,-12,-6,-2]).some(dy=>this.solid(front,t.y+dy)))t.dropVx=0;
+        else {t.x=next;t.dropVx*=Math.exp(-(this.water.at(t.x,t.y+4)>.3?4:1.2)*dt);}
+      }
       const inf=t.kind==='infantry',foot=t.foot??8;
       const driving=t===this.activeUnit&&drivePhase;
       // A wheel sample inside a wall is not ground support. Otherwise the
@@ -1732,8 +1882,13 @@ export class Arena{
       // on each cell edge. A real drop still breaks contact.
       const tracksDown=driving&&!t.air&&Number.isFinite(mid)&&land-t.y<=12;
       if(((!t.hopping||t.vy>=0)&&y>=land)||tracksDown){
+        if(inf&&t.air&&!wet&&t.vy>=INFANTRY_FATAL_IMPACT){
+          t.y=land;t.air=false;t.blastAir=false;t.blastAngle=0;
+          this.hurt(t,t.hp,t.x,land,"fall");
+          continue;
+        }
         if(t.air&&t.vy>(t.waterHop?180:123))t.hp=Math.max(0,t.hp-Math.round((t.vy-105)*.19));
-        t.air=false;t.hopping=false;t.waterHop=false;t.vy=0;t.y=tracksDown?Math.min(land,t.y+142*dt):land;
+        t.air=false;t.hopping=false;t.waterHop=false;t.blastAir=false;t.blastAngle=0;t.vy=0;t.dropVx=null;t.y=tracksDown?Math.min(land,t.y+142*dt):land;
         if(Number.isFinite(l)&&Number.isFinite(r)){
           const lean=clamp(Math.atan2(r-l,span*2),-.61,.61);
           t.tilt+=(lean-t.tilt)*(1-Math.exp(-(driving?12:28)*dt));
@@ -1767,7 +1922,7 @@ export class Arena{
     else if(this.phase==='aim'&&knockout){this.phase='rollout';this.driveDir=this.driveVx=this.quiet=0;}
 
     if(this.phase==='shot'||this.phase==='rollout'){
-      if(shifting||this.charge||this.shots.length||this.bullets.length||this.burstQueue.length||this.flames.length||this.chunks.length||this.wreck.some(p=>!p.rest)||this.tanks.some(t=>t.hp>0&&t.air&&t.kind!=='helicopter')||(this.phase==='rollout'&&Math.abs(this.driveVx)>1))this.quiet=0;
+      if(shifting||this.charge||this.shots.length||this.bullets.length||this.burstQueue.length||this.flames.length||this.chunks.length||this.wreck.some(p=>!p.rest)||this.tanks.some(t=>t.hp>0&&(t.blastDrift||t.air&&t.carriedBy==null&&t.kind!=='helicopter'))||(this.phase==='rollout'&&Math.abs(this.driveVx)>1))this.quiet=0;
       else this.quiet+=dt;
       if(this.quiet>.66){
         const unit=this.activeUnit;
