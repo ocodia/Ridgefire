@@ -484,7 +484,9 @@ test('napalm ignites structures and infantry while tanks take slower heat damage
   const rev=a.terrainRev;
   advance(a,2);
   assert.ok(infantry.burn>.1&&tank.burn>.1);assert.ok(tank.hp<100);
-  assert.ok(60-infantry.hp>100-tank.hp);
+  assert.ok(infantry.hp>=3&&infantry.hp<=6,'two seconds of full heat costs almost all infantry HP');
+  assert.ok(tank.hp>=94&&tank.hp<=96,'tank heat damage remains slow');
+  advance(a,.3);assert.equal(infantry.hp,0);
   assert.ok(a.terrainRev>rev);
   advance(a,12);assert.equal(a.fires.length,0);
 });
@@ -499,4 +501,68 @@ test('fire lasts longer in dry weather and extinguishes quickly in water',()=>{
   const dry=sample(0,false),rain=sample(1,false),deep=sample(0,true);
   assert.ok(dry.fuel>rain.fuel);assert.ok(rain.hp>dry.hp);
   assert.deepEqual(deep,{fuel:0,hp:60,burn:0});
+});
+
+test('a napalm call seriously wounds infantry but pauses damage until the next turn starts',()=>{
+  const a=strikeMap(),infantry=a.team(1)[2];
+  infantry.x=600;
+  a.startDrive();
+  assert.ok(a.toggleStrike());
+  assert.ok(a.callStrike('fire',600));
+  ready(a);
+  assert.equal(a.phase,'aim');
+  assert.equal(a.player,1);
+  assert.ok(infantry.hp>0&&infantry.hp<=43);
+  const atHandoff=infantry.hp;
+  advance(a,3);assert.equal(infantry.hp,atHandoff);
+  assert.ok(a.startDrive());
+  advance(a,2);assert.equal(infantry.hp,0);
+});
+
+function fireBuildingMap(){
+  const a=strikeMap();
+  const rect=(x,y,w,h,mat)=>{
+    for(let row=y/C;row<(y+h)/C;row++)
+      for(let col=x/C;col<(x+w)/C;col++)a.ground[row*N+col]=mat;
+  };
+  rect(536,248,160,4,3);rect(536,252,8,68,2);rect(688,252,8,68,2);
+  rect(536,288,160,4,3);
+  a.terrainRev++;
+  return a;
+}
+const standingTiles=a=>a.ground.reduce((n,mat)=>n+Number(mat===2||mat===3),0);
+test('napalm spreads through a building and burns it down through the handoff',()=>{
+  const a=fireBuildingMap(),before=standingTiles(a);
+  a.startDrive();assert.ok(a.toggleStrike());assert.ok(a.callStrike('fire',616));
+  ready(a);assert.equal(a.phase,'aim');
+  assert.ok(a.structureFires.size>0);
+  assert.equal(standingTiles(a),before,'the strike ignites the roof rather than deleting it');
+  const lit=a.structureFires.size;
+  advance(a,1);
+  assert.ok(a.structureFires.size>lit,'flame spreads past its original points of impact');
+  advance(a,24);
+  assert.equal(standingTiles(a),0);
+  assert.equal(a.structureFires.size,0);
+  assert.ok(a.ground.includes(5),'collapsed building leaves rubble');
+});
+test('a shell impact leaves surviving building material burning',()=>{
+  const a=fireBuildingMap();
+  a.phase='shot';
+  a.shots.push({x:616,y:238,vx:0,vy:260,type:'he',age:0,owner:0});
+  ready(a);
+  assert.ok(a.structureFires.size>0);
+  const afterImpact=standingTiles(a);assert.ok(afterImpact>0);
+  advance(a,24);assert.equal(standingTiles(a),0);
+});
+test('rain and standing water put a building fire out before it consumes the building',()=>{
+  for(const water of [false,true]){
+    const a=fireBuildingMap();a.ignite(616,248);
+    advance(a,.7);assert.ok(a.structureFires.size>0);
+    const before=standingTiles(a);
+    if(water)a.water.at=(x,y)=>x>=520&&x<=710&&y>=235?.9:0;
+    for(let i=0;i<120*4;i++)a.step(dt,()=>water?0:1);
+    assert.equal(a.structureFires.size,0);assert.equal(standingTiles(a),before);
+    if(water)a.water.at=()=>0;
+    advance(a,6);assert.equal(standingTiles(a),before,'the fire does not relight on its own');
+  }
 });

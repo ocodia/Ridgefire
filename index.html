@@ -73,9 +73,14 @@
     </div>
     <div class="actions" aria-label="Display and game controls">
       <button id="strikeMode" type="button" title="Air support (R)" aria-keyshortcuts="R" aria-pressed="false" hidden>AIR ×2</button>
-      <button id="reset" type="button">New map</button>
-      <button id="sound" type="button" aria-pressed="false">Sound off</button>
-      <button id="fullscreen" type="button" aria-pressed="false" hidden>Fullscreen</button>
+      <details id="settings">
+        <summary><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12M5 2v4m6 0v4m-5 0v4"/></svg>Settings</summary>
+        <div class="settings-panel" role="group" aria-label="Settings">
+          <button id="reset" type="button">New map</button>
+          <button id="sound" type="button" aria-pressed="false">Sound off</button>
+          <button id="fullscreen" type="button" aria-pressed="false" hidden>Fullscreen</button>
+        </div>
+      </details>
     </div>
   </section>
 </main>

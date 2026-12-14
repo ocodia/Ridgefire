@@ -2,6 +2,10 @@ import {Water} from './water.mjs';
 export const W=2040,H=512,C=4,N=W/C,M=H/C,G=218;
 export const DRIVE_SECONDS=30;
 export const DROWN_RATE=4;
+// Arcade HP per second at full heat; infantry can escape a brief exposure.
+const FIRE_DAMAGE={tank:2.8,infantry:28};
+const structureFuel=mat=>mat===2||mat===3||mat===BUILD_MATERIAL;
+const fireSteps=[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
 export const BUILD_MIN=24,BUILD_MAX=192,BUILD_MATERIAL=7;
 export const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
 // The lower run is sampled independently of the rigid hull. Travel is
@@ -59,6 +63,7 @@ export class Arena{
     this.rand=seeded(seed); this.ground=new Uint8Array(N*M);
 
     this.airCalls=[2,2];this.fires=[];this.airImpacts=[];
+    this.structureFires=new Map();this.structureFireClock=0;
     this.chunks=[];this.dust=[];this.flashes=[];this.shots=[];this.smoke=[];this.wake=[];this.wreck=[];this.chips=[];
     this.water=new Water(N,M,C,this.ground);this.waterGroundRev=0;
     this.chipRandom=seeded(seed^0x5380c2);
@@ -320,6 +325,80 @@ export class Arena{
     this.airImpacts.length=0;
     this.driveDir=this.driveVx=0;this.phase='shot';this.quiet=0;return true;
   }
+  *fireEffects(){
+    yield* this.fires;
+    yield* this.structureFires.values();
+  }
+  fireCell(col,row){
+    return col>=0&&col<N&&row>=0&&row<M-2?row*N+col:-1;
+  }
+  structureWet(x,y){
+    const w=this.water;
+    return w.at(x,y-3)>.4||w.at(x-3,y+1)>.4||
+      w.at(x+3,y+1)>.4||w.at(x,y+5)>.4;
+  }
+  lightStructure(i){
+    if(!structureFuel(this.ground[i])||this.structureFires.has(i))return;
+    const x=(i%N)*C+2,y=Math.floor(i/N)*C;
+    if(!this.structureWet(x,y))this.structureFires.set(i,{x,y,fuel:1,age:0,wear:0,spread:false});
+  }
+  updateStructureFires(dt,rainAt){
+    if(!this.structureFires.size){this.structureFireClock=0;return;}
+    this.structureFireClock+=dt;
+    if(this.structureFireClock<.1)return;
+    const elapsed=this.structureFireClock;
+    this.structureFireClock=0;
+    let changed=false;
+    const next=new Set();
+    for(const [i,f] of this.structureFires){
+      const mat=this.ground[i];
+      if(!structureFuel(mat)||this.structureWet(f.x,f.y)){this.structureFires.delete(i);continue;}
+      const rain=rainAt(f.x);
+      f.fuel=clamp(f.fuel+elapsed*(.11-.88*rain),0,1);
+      if(f.fuel<=.06){this.structureFires.delete(i);continue;}
+      f.age+=elapsed*f.fuel;
+      if(!f.spread&&f.age>=.34&&rain<.55&&f.fuel>.36){
+        f.spread=true;
+        const col=i%N,row=Math.floor(i/N);
+        for(const [dx,dy] of fireSteps){
+          const neighbour=this.fireCell(col+dx,row+dy);
+          if(structureFuel(this.ground[neighbour]))next.add(neighbour);
+          // A flame can cross one missing tile, but never spreads across soil.
+          else if(this.ground[neighbour]===0&&(!dx||!dy)){
+            const across=this.fireCell(col+dx*2,row+dy*2);
+            if(structureFuel(this.ground[across]))next.add(across);
+          }
+        }
+      }
+      // Supports last longer than roof/deck tiles, then give way to rubble.
+      f.wear+=elapsed*f.fuel*Math.max(0,1-rain*1.4);
+      if(f.wear<(mat===2?2.5:1.75))continue;
+      this.ground[i]=0;this.structureFires.delete(i);this.surfaceWear.delete(i);changed=true;
+      if((i%3)===0&&this.dust.length<380){
+        this.grit(f.x,f.y,0,-13);this.dust.at(-1).material=5;
+      }
+    }
+    for(const i of next)if(rainAt((i%N)*C+2)<.55)this.lightStructure(i);
+    if(changed){this.terrainRev++;this.detach();}
+  }
+  lightBlastEdge(x,y,rad){
+    const outer=rad+14,candidates=[];
+    for(let row=Math.max(0,Math.floor((y-outer)/C));row<Math.min(M-2,Math.ceil((y+outer)/C));row++){
+      for(let col=Math.max(0,Math.floor((x-outer)/C));col<Math.min(N,Math.ceil((x+outer)/C));col++){
+        const i=row*N+col;
+        if(!structureFuel(this.ground[i]))continue;
+        const px=col*C+2,py=row*C+2,d=Math.hypot(px-x,py-y);
+        if(d<=outer&&!this.structureWet(px,py-2))candidates.push({i,px,py,d});
+      }
+    }
+    candidates.sort((a,b)=>a.d-b.d);
+    const lit=[];
+    for(const c of candidates){
+      if(lit.some(p=>Math.hypot(c.px-p.px,c.py-p.py)<10))continue;
+      this.lightStructure(c.i);lit.push(c);
+      if(lit.length===4)break;
+    }
+  }
   ignite(x,y){
     const victim=this.tanks.find(t=>t.hp&&Math.abs(t.x-x)<9&&Math.abs(t.y-y)<24);
     if(victim&&this.water.at(x,y)<.4)victim.burn=Math.max(victim.burn??0,1);
@@ -329,6 +408,8 @@ export class Arena{
       const floor=this.surface(px,Math.max(0,y-20));
       if(floor>y+22||this.water.at(px,floor-3)>.4)continue;
       const py=floor-1;
+      const cell=this.fireCell(Math.floor(px/C),Math.floor(floor/C));
+      if(structureFuel(this.ground[cell])){this.lightStructure(cell);continue;}
       const existing=this.fires.find(f=>Math.abs(f.x-px)<5&&Math.abs(f.y-py)<5);
       if(existing){existing.fuel=Math.max(existing.fuel,1);continue;}
       if(this.fires.length<48)this.fires.push({x:px,y:py,fuel:1,wear:0});
@@ -336,6 +417,7 @@ export class Arena{
     this.plume(x,y,4,12,true);
   }
   updateFires(dt,rainAt){
+    this.updateStructureFires(dt,rainAt);
     const active=this.phase!=='aim';
     let live=0,changed=false;
     for(const f of this.fires){
@@ -346,7 +428,7 @@ export class Arena{
       // wait for the gameplay clock rather than punishing a slow handoff.
       f.fuel-=dt*((active?.115:0)+rain*.39+(wet?1.9:0));
       if(f.fuel<=0||!mat)continue;
-      if(!wet&&active&&(mat>=2&&mat<=4||mat===BUILD_MATERIAL)){
+      if(!wet&&active&&mat===4){
         f.wear+=dt*f.fuel;
         if(f.wear>.95){
           const row=Math.floor(cellY/C),i=row*N+Math.floor(f.x/C);
@@ -368,15 +450,24 @@ export class Arena{
       if(!t.hp)continue;
       const wet=t.submerged||this.water.at(t.x,t.y-5)>.36;
       const rain=rainAt(t.x),foot=t.y+t.foot;
-      const touching=!wet&&this.fires.some(f=>f.fuel>.14&&Math.abs(f.x-t.x)<14&&
-        (Math.abs(f.y-foot)<14||Math.abs(f.y-(t.y-8))<12));
+      const near=f=>f.fuel>.14&&Math.abs(f.x-t.x)<14&&
+        (Math.abs(f.y-foot)<14||Math.abs(f.y-(t.y-8))<12);
+      let touching=!wet&&this.fires.some(near);
+      if(!wet&&!touching&&this.structureFires.size){
+        const left=Math.max(0,Math.floor((t.x-14)/C)),right=Math.min(N-1,Math.floor((t.x+14)/C));
+        for(let row=Math.max(0,Math.floor((t.y-20)/C));!touching&&row<=Math.min(M-3,Math.floor((foot+14)/C));row++)
+          for(let col=left;col<=right;col++){
+            const f=this.structureFires.get(row*N+col);
+            if(f&&near(f)){touching=true;break;}
+          }
+      }
       const extinguish=(active?.44:0)+rain*1.75+(wet?4.4:0);
       let heat=Math.max(0,(t.burn??0)-dt*extinguish);
       if(touching&&active)heat=Math.max(heat,1-rain*.67);
       if(!heat){t.burn=0;t.burnDamage=0;continue;}
       t.burn=heat;
       if(!active||wet)continue;
-      t.burnDamage=(t.burnDamage??0)+dt*heat*(t.kind==='tank'?2.8:7.5);
+      t.burnDamage=(t.burnDamage??0)+dt*heat*FIRE_DAMAGE[t.kind];
       const damage=Math.floor(t.burnDamage);
       if(!damage)continue;
       t.burnDamage-=damage;t.hp=Math.max(0,t.hp-damage);
@@ -798,11 +889,14 @@ export class Arena{
     this.plume(x,y,secondary?11:26,rad, false);
     const cover=this.squads?this.tanks.map(t=>this.buildingCover(x,y,t)):null;
     const rr=rad*rad;
+    let struckBuilding=false;
     for(let j=Math.max(0,Math.floor((y-rad)/C));j<=Math.min(M-1,Math.floor((y+rad)/C));j++){
       for(let i=Math.max(0,Math.floor((x-rad)/C));i<=Math.min(N-1,Math.floor((x+rad)/C));i++){
         const cx=i*C+2,cy=j*C+2,dx=cx-x,dy=cy-y;
         if(dx*dx+dy*dy>rr||!this.ground[j*N+i])continue;
         const material=this.ground[j*N+i];
+        if(structureFuel(material))struckBuilding=true;
+        this.structureFires.delete(j*N+i);
         this.surfaceWear.delete(j*N+i);this.ground[j*N+i]=0;
         if(this.dust.length<430&&this.rand()<(material>1?.58:.24)){
           this.grit(cx,cy,dx*3,dy*2-45);
@@ -814,6 +908,7 @@ export class Arena{
     this.water.terrainChanged();this.waterGroundRev=this.terrainRev;
     this.water.burst(x,y,rad*1.8,this.fx);
     this.flashes.push({x,y,rad,life:.36});
+    if(struckBuilding)this.lightBlastEdge(x,y,rad);
     for(const t of this.tanks){
       if(t.hp<=0)continue;
       const d=Math.hypot(t.x-x,t.y-y);
@@ -974,6 +1069,7 @@ export class Arena{
       const cells=[];
       for(let k=0;k<len;k++){
         const p=q[k],x=p%N,y=Math.floor(p/N),mat=g[p];g[p]=0;cells.push([x*C,y*C,mat]);
+        this.structureFires.delete(p);
       }
       if(len>=4&&cells.some(c=>c[2]!==6)){
         const floor=new Map();

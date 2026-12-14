@@ -146,3 +146,12 @@ fieldset[hidden]{display:none!important}
  #callStrike{grid-column:1/-1}
  .controls:has(#strikeDeck:not([hidden])) .drivebar{flex:1 0 100%}
 }
+
+#settings{position:relative;z-index:5}
+#settings summary{display:flex;align-items:center;justify-content:center;gap:6px;list-style:none;cursor:pointer;min-height:44px;padding:8px;border:1px solid var(--line);border-radius:8px;background:#182634;font-size:12px;white-space:nowrap}
+#settings summary::-webkit-details-marker{display:none}
+#settings summary svg{width:16px;height:16px;color:var(--muted)}
+#settings[open] summary,#settings summary:hover{border-color:#547181}
+.settings-panel{position:absolute;inset-inline-end:0;bottom:calc(100% + 8px);min-width:148px;display:grid;gap:4px;padding:5px;background:#101c29;border:1px solid #384d5e;border-radius:8px;box-shadow:0 8px 22px #050912b0}
+.settings-panel button{text-align:start;padding-inline:10px}
+.settings-panel button:hover{border-color:#547181}

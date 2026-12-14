@@ -147,7 +147,7 @@ export class Atmosphere {
         air.deposit(ax,ay,.29/count+.065,.095/count,clamp(s.vx*.012,-2.8,2.8)/count,clamp(s.vy*.009,-2.8,2.8)/count,1.35);
       }
     }
-    for(const f of arena.fires??[]){
+    for(const f of arena.fireEffects?.()??arena.fires??[]){
       const x=f.x/CELL-.5,y=this.openY(x,(f.y-8)/CELL);
       if(f.fuel>.04)air.deposit(x,y,.085*f.fuel,.14*f.fuel,this.wind*.05,-1.5,1.55);
     }

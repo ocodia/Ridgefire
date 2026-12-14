@@ -5,6 +5,7 @@ import {WATER_WIDTH,WATER_HEIGHT} from './water.mjs';
 import {Arena,W,H,C,N,M,G,DRIVE_SECONDS,tankTrackPose,types,strikeColumns,seeded,clamp} from './physics.mjs';
 const $=id=>document.getElementById(id);
 const canvas=$('field'),ctx=canvas.getContext('2d',{alpha:false});
+const settings=$('settings'),settingsToggle=settings.querySelector('summary');
 const viewW=canvas.width,maxPan=W-viewW,pan=$('pan'),focusUnit=$('focusUnit');
 pan.max=maxPan;
 let cameraX=0,autoCamera=true,drag=null;
@@ -33,32 +34,66 @@ function cameraStep(dt){
 pan.addEventListener('input',()=>{manualCamera();setCamera(Number(pan.value));});
 focusUnit.addEventListener('click',()=>{followCamera();setCamera(centreOn(arena.activeUnit.x));});
 canvas.addEventListener('pointerdown',e=>{
-  if(e.button!==0||drag)return;
-  drag={id:e.pointerId,start:e.clientX,x:cameraX,moved:false};
+  if(e.button!==0||drag||settings.open)return;
+  drag={id:e.pointerId,start:e.clientX,startY:e.clientY,x:cameraX,moved:false,arena,phase:arena.phase};
   canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener('pointermove',e=>{
   if(drag?.id!==e.pointerId)return;
   const dx=e.clientX-drag.start;
-  if(Math.abs(dx)<4&&!canvas.classList.contains('dragging'))return;
+  if(Math.hypot(dx,e.clientY-drag.startY)>=6)drag.moved=true;
+  if(!canvas.classList.contains('dragging')&&Math.abs(dx)<6)return;
   const rect=canvas.getBoundingClientRect(),scale=Math.min(rect.width/viewW,rect.height/H);
   if(!scale)return;
-  drag.moved=true;manualCamera();canvas.classList.add('dragging');
+  manualCamera();canvas.classList.add('dragging');
   setCamera(drag.x-dx/scale);
 });
 for(const type of ['pointerup','pointercancel','lostpointercapture'])
   canvas.addEventListener(type,e=>{
     if(drag?.id!==e.pointerId)return;
-    if(type==='pointerup'&&!drag.moved&&arena.strikeMode){
-      const rect=canvas.getBoundingClientRect(),scale=Math.min(rect.width/viewW,rect.height/H);
-      if(scale){
-        const left=rect.left+(rect.width-viewW*scale)/2;
-        const local=(e.clientX-left)/scale;
-        if(local>=0&&local<=viewW)setStrikeTarget(cameraX+local);
+    if(type==='pointerup'&&!drag.moved&&Math.hypot(e.clientX-drag.start,e.clientY-drag.startY)<6
+      &&arena===drag.arena&&arena.phase===drag.phase&&!settings.open){
+      const point=fieldPoint(e);
+      if(point){
+        if(arena.strikeMode)setStrikeTarget(point.x);
+        else if(arena.phase==='aim')chooseFieldUnit(point,e.pointerType==='touch');
       }
     }
     drag=null;canvas.classList.remove('dragging');
   });
+// The canvas is letterboxed and paints with a rounded camera offset.
+function fieldPoint(e){
+  const rect=canvas.getBoundingClientRect(),scale=Math.min(rect.width/viewW,rect.height/H);
+  if(!scale)return null;
+  const x=(e.clientX-rect.left-(rect.width-viewW*scale)/2)/scale;
+  const y=(e.clientY-rect.top-(rect.height-H*scale)/2)/scale;
+  return x>=0&&x<=viewW&&y>=0&&y<=H?{x:x+Math.round(cameraX),y,scale}:null;
+}
+function chooseUnit(id){
+  if(arena.selectUnit(id)){followCamera();hud();}
+}
+function chooseFieldUnit({x,y,scale},touch){
+  const padding=Math.min(21,(touch?10:4)/scale);
+  let best=null,score=Infinity;
+  for(const u of arena.tanks){
+    if(!u.hp||u.broken)continue;
+    const tank=u.kind==='tank';
+    const bodyY=tank?tankTrackPose(u,(px,from)=>arena.surface(px,from)).y:u.y;
+    if(bodyY>H+20)continue;
+    const rx=tank?21:10,top=tank?-30:-21,bottom=tank?10:2;
+    const dx=Math.abs(x-u.x),dy=y-bodyY;
+    const body=dx<=rx+padding&&dy>=top-padding&&dy<=bottom+padding
+      ?Math.hypot(dx/rx,(dy-(top+bottom)/2)/((bottom-top)/2)):Infinity;
+    const labelDy=Math.abs(dy+(tank?42:33)),labelWidth=tank?15:12;
+    const label=dx<=labelWidth+padding&&labelDy<=8+padding
+      ?Math.hypot(dx/labelWidth,labelDy/8):Infinity;
+    const distance=Math.min(body,label);
+    if(distance<score||(distance===score&&distance<Infinity&&u===arena.activeUnit)){
+      best=u;score=distance;
+    }
+  }
+  if(best?.i===arena.player)chooseUnit(best.id);
+}
 const terrain=document.createElement('canvas'), backdrop=document.createElement('canvas');
 for(const c of [terrain,backdrop]){c.width=W;c.height=H;}
 const liquid=document.createElement('canvas');
@@ -296,7 +331,7 @@ function paint(now){
   if(!reduced.matches)atmosphere.paint(ctx);
   paintSpray(a);
   const time=now/1000;
-  for(const f of a.fires)if(f.x>=camera-12&&f.x<=camera+viewW+12)paintFlame(f.x,f.y,f.fuel,time,f.x);
+  for(const f of a.fireEffects())if(f.x>=camera-12&&f.x<=camera+viewW+12)paintFlame(f.x,f.y,f.fuel,time,f.x);
   if(a.strikeMode&&a.phase==='drive')paintStrikePreview(a);
   else if(a.buildMode&&a.phase==='drive'){
     const {cells,reason}=currentBuildPlan();
@@ -408,7 +443,7 @@ function roster(){
       const node=document.createElement('button');node.type='button';node.className='unit-chip';
       node.dataset.unit=t.id;
       const name=document.createElement('span');name.className='unit-name';name.textContent=unitLabel(t);node.append(name);
-      node.addEventListener('click',()=>{if(arena.selectUnit(t.id)){followCamera();hud();}});
+      node.addEventListener('click',()=>chooseUnit(t.id));
       return node;
     }));
   }
@@ -473,7 +508,7 @@ function hud(){
   const name='P'+(t.i+1)+' · '+(t.kind==='tank'?'Tank ':'Infantry ')+(t.kind==='tank'?t.slot+1:t.slot-1);
   canvas.setAttribute('aria-label',ready?'Battlefield. Selected unit: '+name:'Battlefield with two squads, lake, bridge and building');
   if(ready){
-    $('turn').textContent=name+' selected';$('tip').textContent='P'+(t.i+1)+': pick a unit above, then start your turn.';
+    $('turn').textContent=name+' selected';$('tip').textContent='P'+(t.i+1)+': tap a unit or use the squad bar, then start your turn.';
     $('result').hidden=true;if(newPhase)$('drive').focus({preventScroll:true});
   }else if(running){
     controls();$('buildAngle').value=arena.buildAngle;$('buildLength').value=arena.buildLength;updateBuildInputs();$('turn').textContent=name;$('driveGauge').max=DRIVE_SECONDS;
@@ -575,7 +610,18 @@ const directions={ArrowLeft:-1,ArrowRight:1,KeyA:-1,KeyD:1};
 window.addEventListener('blur',clearSteering);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearSteering();});
 document.addEventListener('keyup',e=>{if(directions[e.code])steering(e.code,0);if(pitchKeys[e.code])pitch(e.code,0);});
-$('reset').addEventListener('click',()=>reset());
+function closeSettings(restoreFocus=false){
+  settings.open=false;
+  if(restoreFocus)settingsToggle.focus({preventScroll:true});
+}
+settings.addEventListener('toggle',()=>{if(settings.open)clearSteering();});
+document.addEventListener('pointerdown',e=>{
+  if(settings.open&&!settings.contains(e.target))closeSettings();
+});
+document.addEventListener('focusin',e=>{
+  if(settings.open&&!settings.contains(e.target))closeSettings();
+});
+$('reset').addEventListener('click',()=>{closeSettings();reset();});
 const expand=$('fullscreen'), full=()=>!!(document.fullscreenElement||document.webkitFullscreenElement);
 const requestFull=document.documentElement.requestFullscreen??document.documentElement.webkitRequestFullscreen;
 const leaveFull=document.exitFullscreen??document.webkitExitFullscreen;
@@ -587,6 +633,7 @@ if(requestFull&&leaveFull){
   expand.hidden=false;
   for(const event of ['fullscreenchange','webkitfullscreenchange'])document.addEventListener(event,updateFull);
   expand.addEventListener('click',async()=>{
+    closeSettings(true);
     try{if(full())await leaveFull.call(document);else await requestFull.call(document.documentElement);}
     catch{ $('tip').textContent='Use your browser’s fullscreen control.'; }
     updateFull();
@@ -600,6 +647,10 @@ $('sound').addEventListener('click',async()=>{
   if(sound){try{audio??=new Audio();await audio.resume();beep(480,.13,.045);}catch{sound=false;$('sound').ariaPressed='false';$('sound').textContent='Sound off';}}
 });
 document.addEventListener('keydown',e=>{
+  if(settings.open){
+    if(e.code==='Escape'){e.preventDefault();closeSettings(true);}
+    return;
+  }
   if(arena.phase==='drive'&&!e.target.closest('input,select')){
     if(e.code==='KeyR'){e.preventDefault();if(!e.repeat)toggleStrike();return;}
     if(e.code==='Escape'&&arena.strikeMode){e.preventDefault();toggleStrike();return;}
