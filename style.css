@@ -103,6 +103,11 @@ fieldset[hidden],.drivebar[hidden]{display:none}
 .camera input{width:clamp(64px,14vw,160px);accent-color:var(--active);cursor:ew-resize}
 .camera button{min-height:29px;padding:3px 6px;font-size:11px}
 
-.drive-panel.with-hop{grid-template-columns:minmax(40px,1fr) minmax(38px,1.2fr) minmax(40px,1fr) minmax(42px,.9fr) minmax(70px,1.3fr)}
-#hop{font-size:11px;font-weight:bold;color:var(--active);min-height:44px;padding-inline:4px}
+.drive-panel.with-hop{grid-template-columns:minmax(40px,1fr) minmax(38px,1.2fr) minmax(40px,1fr) minmax(39px,.85fr) minmax(39px,.85fr) minmax(68px,1.3fr)}
+#hop,#digMode{font-size:11px;font-weight:bold;color:var(--active);min-height:44px;padding-inline:4px}
 #hop:disabled{opacity:.5}
+
+#digMode[aria-pressed="true"]{background:var(--active);color:#09151d}
+@media (max-width:440px){
+ .drive-panel.with-hop{grid-template-columns:minmax(32px,1fr) minmax(36px,1fr) minmax(32px,1fr) minmax(36px,1fr) minmax(36px,1fr) minmax(64px,1.4fr);gap:4px}
+}

@@ -285,7 +285,7 @@ export class Arena{
       this.burstQueue=fan.map((spread,i)=>this.rifleRound(t,spread,i));
       this.updateRifle(0);
     }else this.shots.push(shot);
-    t.digging=false;this.tunnel=null;
+    t.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;
     this.driveDir=this.driveVx=0;this.phase='shot';this.quiet=0;return true;
   }
   updateRifle(dt){
@@ -329,16 +329,51 @@ export class Arena{
   }
   startDrive(){
     if(this.phase!=='aim'||!this.activeUnit.hp)return false;
-    this.activeUnit.digging=false; this.tunnel=null;
+    this.activeUnit.digging=false;this.digMode=false;this.digDown=false;this.digGrade=null;this.trenchClock=0;this.tunnel=null;
     this.phase='drive'; this.driveTime=DRIVE_SECONDS; this.driveDir=0; this.driveVx=0; this.quiet=0; this.trackBite=0; this.trackDust=0;
     return true;
   }
   steer(dir){
     if(this.phase==='drive')this.driveDir=Math.sign(dir);
   }
+  toggleDig(){
+    if(this.phase!=='drive'||this.activeUnit.kind!=='infantry'||!this.activeUnit.hp)return false;
+    this.digMode=!this.digMode;
+    this.digGrade=null;this.trenchClock=0;this.tunnel=null;
+    this.activeUnit.digging=false;
+    return true;
+  }
+  setDigDown(held){this.digDown=held&&this.phase==='drive';}
+  infantryWaterline(t){
+    const w=this.water,x=t.x;
+    if(!w.count)return null;
+    let y=t.y+6;
+    const wet=py=>w.at(x,py)>.32;
+    if(!wet(y)){
+      y+=6;
+      if(!wet(y))return null;
+    }
+    while(y>0&&wet(y-3))y-=3;
+    if(y<0||!wet(y+15)||this.surface(x,y+2)-y<(t.swimming?18:24))return null;
+    // Refine the wet/dry edge rather than moving in 3-pixel jumps.
+    let above=y-3,below=y;
+    for(let i=0;i<3;i++){const m=(above+below)*.5;if(wet(m))below=m;else above=m;}
+    return below;
+  }
+  floatInfantry(t,line,dt){
+    const depth=11+1.7*Math.sin(this.floatTime*3.8+t.id*.9);
+    const target=line+depth,dv=(target-t.y)*52-t.vy*12;
+    if(!t.swimming&&t.vy>0)t.vy*=.24;
+    t.swimming=true;t.waterline=line;t.air=false;t.hopping=false;
+    t.vy=clamp(t.vy+dv*dt,-75,75);
+    const y=t.y+t.vy*dt;
+    if(t.vy<0&&[-3,0,3].some(dx=>this.solid(t.x+dx,y-20)))t.vy=0;
+    else t.y=Math.min(y,this.surface(t.x,t.y+1)-t.foot);
+    this.updateSubmersion(t,dt,false);
+  }
   canHop(){
     const t=this.activeUnit;
-    return this.phase==='drive'&&t.kind==='infantry'&&t.hp>0&&!t.air&&
+    return this.phase==='drive'&&t.kind==='infantry'&&t.hp>0&&!t.air&&!t.swimming&&
       this.water.at(t.x,t.y-6)<.3&&[-3,0,3].some(dx=>this.solid(t.x+dx,t.y+t.foot+1))&&
       [-3,0,3].every(dx=>!this.solid(t.x+dx,t.y-23));
   }
@@ -352,7 +387,7 @@ export class Arena{
   }
   endDrive(){
     if(this.phase!=='drive')return false;
-    this.activeUnit.digging=false;this.tunnel=null;
+    this.activeUnit.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;
     this.phase='rollout'; this.driveDir=0; this.quiet=0; return true;
   }
   driveTank(t,dt){
@@ -402,7 +437,12 @@ export class Arena{
     const dir=this.driveDir,wet=this.water.at(t.x,t.y-5)>.3;
     t.digging=false;
     if(!dir||t.air)this.tunnel=null;
-    const target=t.hopping?(dir?dir*110:this.driveVx):dir*(wet?56:104)*(t.air?.63:1);
+    if(this.digMode&&(dir||this.digDown)&&!t.air&&!t.swimming&&this.phase==='drive'){
+      if(this.cutTrench(t,dir,dt,wet))return;
+    }else this.trenchClock=0;
+    const w=this.water;
+    const drift=t.swimming&&this.phase==='drive'?clamp(w.sample(w.u,t.x/w.scale,(H-(t.waterline+10))/w.scale,0)*w.scale*.38,-18,18):0;
+    const target=t.hopping?(dir?dir*110:this.driveVx):dir*(t.swimming?64:wet?56:104)*(t.air?.63:1)+drift;
     const accel=(t.hopping?360:620)*dt;
     this.driveVx+=clamp(target-this.driveVx,-accel,accel);
     if(Math.abs(this.driveVx)<.01){this.driveVx=0;return;}
@@ -419,14 +459,47 @@ export class Arena{
       while(step<=8&&(blocked(front,t.y-step)||blocked(t.x,t.y-step)))step+=2;
       if(step>8||t.air){
         this.driveVx=0;
-        if(dir===facing&&!t.air&&this.phase==='drive')this.digTunnel(t,front,dir,dt,wet);
+        if(dir===facing&&!t.air&&!t.swimming&&this.phase==='drive')this.digTunnel(t,front,dir,dt,wet);
         return;
       }
       t.y-=step;
     }
     this.tunnel=null;
-    if(x!==t.x)t.facing=Math.sign(x-t.x);
+    if(x!==t.x&&(!t.swimming||dir))t.facing=Math.sign(x-t.x);
     t.roll=(t.roll??0)+x-t.x;t.x=x;
+  }
+  cutTrench(t,dir,dt,wet){
+    const y=t.y,down=this.digDown;
+    const align=v=>Math.round(v/C)*C;
+    if(this.digGrade===null||y+t.foot>this.digGrade+16)this.digGrade=align(y+t.foot)+12;
+    const grade=down?Math.max(this.digGrade,align(y+t.foot))+C:this.digGrade;
+    const dx=down?0:dir*C, x=t.x+dx;
+    const left=Math.floor((Math.min(x,t.x)-4)/C),right=Math.floor((Math.max(x,t.x)+4)/C);
+    const top=Math.max(1,Math.floor((y-20)/C)),bottom=Math.min(M-3,Math.floor((grade-1)/C));
+    if(left<1||right>=N-1||top>bottom)return false;
+    const cut=[];
+    for(let col=left;col<=right;col++)for(let row=top;row<=bottom;row++){
+      const i=row*N+col,mat=this.ground[i];
+      if(mat&&mat!==1&&mat!==5)return false;
+      if(mat)cut.push(i);
+    }
+    if(!cut.length)return false;
+    t.digging=true;if(dir)t.facing=dir;
+    t.digSwing=(t.digSwing??0)+dt*20;this.driveVx=0;
+    this.trenchClock+=dt;
+    if(this.trenchClock<(wet?.25:down?.24:.12))return true;
+    this.trenchClock=0;this.digGrade=grade;
+    const r=this.trackRandom;
+    for(const i of cut){
+      const mat=this.ground[i];this.ground[i]=0;this.surfaceWear.delete(i);
+      if(this.dust.length<430&&r()<.32){
+        this.grit(t.x+t.facing*6,y-4,-t.facing*(20+r()*40),-26-r()*40);
+        this.dust.at(-1).material=mat;
+      }
+    }
+    if(dx){t.x=x;t.roll=(t.roll??0)+dx;}
+    this.terrainRev++;this.detach();
+    return true;
   }
   digTunnel(t,front,dir,dt,wet){
     const col=Math.floor(front/C),top=Math.max(1,Math.floor((t.y-20)/C));
@@ -680,6 +753,7 @@ export class Arena{
   }
   step(dt){
     if(this.phase==='over')return;
+    this.floatTime=(this.floatTime??0)+dt;
     this.updateEffects(dt);
     this.updateRifle(dt);
     this.updateChips(dt);
@@ -768,6 +842,11 @@ export class Arena{
     let shifting=false;
     for(const t of this.tanks){
       if(t.hp<=0)continue;
+      if(t.kind==='infantry'){
+        const line=this.infantryWaterline(t);
+        if(line!==null){this.floatInfantry(t,line,dt);continue;}
+        t.swimming=false;
+      }
       if(waiting){
         // Weather and water still run, but aiming time cannot move a parked
         // tank or cost it health. Resume physics on a committed action.

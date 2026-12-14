@@ -220,6 +220,11 @@ function infantry(t,active){
     ctx.fillStyle='#d7bc86';ctx.fillRect(side*9-1,-10+6*swing,3,4);
   }else{ctx.moveTo(0,-8);ctx.lineTo(Math.cos(a)*10*facing,-8-Math.sin(a)*10);ctx.stroke();}
   ctx.restore();
+  if(t.swimming){
+    const line=t.waterline;
+    ctx.save();ctx.strokeStyle='#a1e1db';ctx.globalAlpha=.65;ctx.lineWidth=1;
+    ctx.beginPath();ctx.moveTo(t.x-8,line);ctx.lineTo(t.x+8,line);ctx.stroke();ctx.restore();
+  }
   ctx.fillStyle=colour;ctx.textAlign='center';ctx.font=(active?'bold 13':'10')+'px monospace';
   ctx.fillText((active?'▼ ':'')+unitLabel(t)+(t.submerged?' · UNDER':''),t.x,t.y-29);
 }
@@ -345,11 +350,12 @@ function hud(){
   if(running){
     const next=arena.driveTime.toFixed(1)+'s';
     if($('driveTime').textContent!==next){$('driveTime').textContent=next;$('driveGauge').value=arena.driveTime;}
-    const tip=t.submerged?'Submerged! Get back to air.':t.kind==='tank'?'Hold a direction to drive. Fire once or end turn.':t.digging?'Digging… keep holding to tunnel.':'Up or W to hop. Hold into steep soil to dig.';
+    const tip=t.submerged?'Submerged! Get back to air.':t.kind==='tank'?'Hold a direction to drive. Fire once or end turn.':t.swimming?'Swimming. Steer left or right to reach shore.':arena.digMode?'Dig mode: move to cut a trench or tunnel. Down deepens it.':t.digging?'Digging… keep holding to tunnel.':'Up to hop. E toggles Dig mode.';
     if($('tip').textContent!==tip)$('tip').textContent=tip;
   }
   const canHop=running&&t.kind==='infantry',hopDisabled=!canHop||!arena.canHop();
   if($('hop').disabled!==hopDisabled)$('hop').disabled=hopDisabled;
+  $('digMode').ariaPressed=String(!!arena.digMode);
   const ready=arena.phase==='aim';
   for(const u of arena.tanks){
     const node=document.querySelector('[data-unit="'+u.id+'"]'),hp=u.hp/(u.kind==='tank'?100:60);
@@ -374,7 +380,7 @@ function hud(){
   $('wind').ariaLabel=w?'Wind '+Math.abs(w)+' of 7, blowing '+(w<0?'left':'right'):'Wind calm';
   $('controls').disabled=!running;$('controls').hidden=!running;
   $('drive').hidden=!ready;
-  $('hop').hidden=!canHop;$('drivePanel').classList.toggle('with-hop',canHop);
+  $('hop').hidden=!canHop;$('digMode').hidden=!canHop;$('drivePanel').classList.toggle('with-hop',canHop);
   $('drivePanel').hidden=!running;$('drive').closest('.drivebar').hidden=!running&&!ready;
   clearSteering();
   const name='P'+(t.i+1)+' · '+(t.kind==='tank'?'Tank ':'Infantry ')+(t.kind==='tank'?t.slot+1:t.slot-1);
@@ -412,12 +418,13 @@ function applySteering(){
   arena.steer(d);
   $('driveLeft').classList.toggle('is-held',d<0);$('driveRight').classList.toggle('is-held',d>0);
 }
-function clearSteering(){held.clear();clearTimeout(tapTimer);applySteering();}
+function clearSteering(){held.clear();clearTimeout(tapTimer);arena.setDigDown(false);applySteering();}
 function steering(key,dir){
   if(dir)held.set(key,dir);else held.delete(key);
   applySteering();
 }
 $('drive').addEventListener('click',()=>{if(arena.startDrive())hud();});
+$('digMode').addEventListener('click',()=>{if(arena.toggleDig())hud();});
 $('hop').addEventListener('click',()=>{if(arena.hop())hud();});
 $('park').addEventListener('click',()=>{if(arena.endDrive())hud();});
 for(const [id,d] of [['driveLeft',-1],['driveRight',1]]){
@@ -439,7 +446,7 @@ for(const [id,d] of [['driveLeft',-1],['driveRight',1]]){
 const directions={ArrowLeft:-1,ArrowRight:1,KeyA:-1,KeyD:1};
 window.addEventListener('blur',clearSteering);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearSteering();});
-document.addEventListener('keyup',e=>{if(directions[e.code])steering(e.code,0);});
+document.addEventListener('keyup',e=>{if(directions[e.code])steering(e.code,0);if(['ArrowDown','KeyS'].includes(e.code))arena.setDigDown(false);});
 $('reset').addEventListener('click',()=>reset());
 const expand=$('fullscreen'), full=()=>!!(document.fullscreenElement||document.webkitFullscreenElement);
 const requestFull=document.documentElement.requestFullscreen??document.documentElement.webkitRequestFullscreen;
@@ -465,6 +472,10 @@ $('sound').addEventListener('click',async()=>{
   if(sound){try{audio??=new Audio();await audio.resume();beep(480,.13,.045);}catch{sound=false;$('sound').ariaPressed='false';$('sound').textContent='Sound off';}}
 });
 document.addEventListener('keydown',e=>{
+  if(arena.phase==='drive'&&arena.activeUnit.kind==='infantry'&&!e.target.closest('input,select')){
+    if(e.code==='KeyE'){e.preventDefault();if(!e.repeat&&arena.toggleDig())hud();return;}
+    if(arena.digMode&&['ArrowDown','KeyS'].includes(e.code)){e.preventDefault();arena.setDigDown(true);return;}
+  }
   if(arena.phase==='drive'&&arena.activeUnit.kind==='infantry'&&['ArrowUp','KeyW'].includes(e.code)&&!e.target.closest('input,select')){
     e.preventDefault();if(!e.repeat&&arena.hop())hud();return;
   }

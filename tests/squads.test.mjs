@@ -292,3 +292,43 @@ test('hop is unavailable to tanks and stops on a low ceiling',()=>{
   a.ground.fill(2,73*N+145,73*N+195);
   assert.equal(a.hop(),false);
 });
+
+test('deep water floats infantry at the surface, including while the other player aims',()=>{
+  const a=new Arena(42,{squads:true});a.selectUnit(2);
+  const [[lo,hi,line]]=a.water.seedAreas,t=a.activeUnit;
+  t.x=(lo+hi)/2-45;t.y=line-10;t.air=true;
+  advance(a,2);assert.equal(t.swimming,true);
+  assert.ok(t.y-t.waterline>5&&t.y-t.waterline<16);
+  assert.equal(t.hp,60);
+  const samples=[];
+  for(let i=0;i<120;i++){a.step(dt);samples.push(t.y);}
+  assert.ok(Math.max(...samples)-Math.min(...samples)>.7,'waterline motion produces visible bobbing');
+  a.startDrive();const x=t.x;
+  assert.equal(a.hop(),false);
+  a.steer(1);advance(a,.75);assert.ok(t.x>x+16);
+  assert.equal(t.hp,60);a.endDrive();ready(a);
+  assert.equal(a.player,1);
+  const parked=t.x;advance(a,2);
+  assert.equal(t.x,parked);assert.equal(t.swimming,true);assert.equal(t.hp,60);
+});
+test('a shallow puddle does not lift infantry off the ground',()=>{
+  const a=new Arena(42,{squads:true,water:false});a.selectUnit(2);
+  a.ground.fill(0);a.ground.fill(1,80*N);a.terrainRev++;
+  const t=a.activeUnit;t.x=600;t.y=318;
+  a.water.pool(134,164,77);a.water.finish();
+  a.startDrive();advance(a,1);
+  assert.equal(t.swimming,false);assert.equal(t.y,318);
+});
+test('Dig mode cuts a trench on flat ground and can deepen it without walking',()=>{
+  const [a,t]=digBank(1,1,0);
+  a.steer(1);advance(a,.5);assert.equal(a.terrainRev,1);
+  assert.ok(a.toggleDig());const entry=t.x;
+  advance(a,1.2);assert.ok(t.x>entry+20);assert.ok(t.y>=326);
+  assert.equal(a.material(entry+12,324),0);
+  assert.equal(a.material(entry+12,340),1);
+  a.steer(0);const x=t.x,y=t.y;a.setDigDown(true);
+  advance(a,.85);assert.equal(t.x,x);assert.ok(t.y>y+4);
+  a.setDigDown(false);const rev=a.terrainRev;
+  advance(a,.5);assert.equal(a.terrainRev,rev);
+  a.endDrive();assert.equal(a.digMode,false);
+});
