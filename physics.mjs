@@ -107,6 +107,13 @@ export class Arena{
   rounds(t){
     return t.kind==='infantry'?['rifle','grenade','rocket']:['he','dig','split'];
   }
+  selectUnit(id){
+    if(!this.squads||this.phase!=='aim')return false;
+    const unit=this.tanks.find(t=>t.id===id&&t.i===this.player&&t.hp>0);
+    if(!unit)return false;
+    this.turnCursor[this.player]=unit.slot;
+    return true;
+  }
   advanceTurn(){
     if(this.hasLostTeam()){this.phase='over';return;}
     if(this.squads){
@@ -280,7 +287,7 @@ export class Arena{
     this.ground[k]=0;this.terrainRev++;return true;
   }
   startDrive(){
-    if(this.phase!=='aim')return false;
+    if(this.phase!=='aim'||!this.activeUnit.hp)return false;
     this.phase='drive'; this.driveTime=DRIVE_SECONDS; this.driveDir=0; this.driveVx=0; this.quiet=0; this.trackBite=0; this.trackDust=0;
     return true;
   }

@@ -137,3 +137,22 @@ test('rifle guide tracks the live centre round and stops at cover without damagi
   a.updateRifle(dt);
   assert.deepEqual({x:a.bullets[0].x,y:a.bullets[0].y},guide[1]);
 });
+
+test('each player can pick any living teammate before starting, including the same unit next turn',()=>{
+  const a=map();
+  a.team(0)[3].hp=0;
+  assert.equal(a.selectUnit(3),false);
+  assert.equal(a.selectUnit(9),false);
+  assert.equal(a.selectUnit(42),false);
+  assert.ok(a.selectUnit(4));assert.equal(a.activeUnit.id,4);
+  assert.equal(a.driveTime,undefined);
+  assert.ok(a.selectUnit(2));assert.equal(a.activeUnit.id,2);
+  assert.ok(a.startDrive());assert.equal(a.driveTime,DRIVE_SECONDS);
+  assert.equal(a.selectUnit(4),false);assert.equal(a.activeUnit.id,2);
+  a.endDrive();assert.equal(a.selectUnit(4),false);ready(a);
+  assert.equal(a.player,1);
+  assert.equal(a.selectUnit(2),false);assert.ok(a.selectUnit(9));
+  assert.equal(a.activeUnit.id,9);
+  a.startDrive();a.endDrive();ready(a);
+  assert.ok(a.selectUnit(2));assert.equal(a.activeUnit.id,2);
+});

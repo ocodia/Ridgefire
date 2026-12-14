@@ -49,7 +49,7 @@ const materialColours={2:'#78817f',3:'#ad8c63',4:'#588485',5:'#65757b',6:'#a7e5e
 const unitLabel=t=>(t.kind==='tank'?'T'+(t.slot+1):'I'+(t.slot-1));
 const colours=['#65f1da','#ff91ae'];
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-let arena, rev, prevPhase, prevPlayer, wins=[0,0],seed=0, starter=0, atmosphere,highSky,rain,sound=false,audio;
+let arena, rev, prevPhase, prevPlayer, prevUnit, wins=[0,0],seed=0, starter=0, atmosphere,highSky,rain,sound=false,audio;
 function drawBackdrop(){
   const r=seeded(seed^0x995ed),g=sky.createLinearGradient(0,0,0,H);
   g.addColorStop(0,'#0d1728');g.addColorStop(.49,'#172e42');g.addColorStop(1,'#284d54');
@@ -280,8 +280,10 @@ function controls(){
 function roster(){
   for(let i=0;i<2;i++){
     const side=$('squad'+i);side.replaceChildren(...arena.team(i).map(t=>{
-      const node=document.createElement('span');node.className='unit-chip';
-      node.dataset.unit=t.id;node.textContent=unitLabel(t);
+      const node=document.createElement('button');node.type='button';node.className='unit-chip';
+      node.dataset.unit=t.id;
+      const name=document.createElement('span');name.className='unit-name';name.textContent=unitLabel(t);node.append(name);
+      node.addEventListener('click',()=>{if(arena.selectUnit(t.id))hud();});
       return node;
     }));
   }
@@ -294,32 +296,36 @@ function hud(){
     const tip=t.submerged?'Submerged! Get back to air.':t.kind==='tank'?'Hold a direction to drive. Fire once or end turn.':'Move into cover. Fire once or end turn.';
     if($('tip').textContent!==tip)$('tip').textContent=tip;
   }
+  const ready=arena.phase==='aim';
   for(const u of arena.tanks){
     const node=document.querySelector('[data-unit="'+u.id+'"]'),hp=u.hp/(u.kind==='tank'?100:60);
-    const label='P'+(u.i+1)+' '+unitLabel(u)+' · '+u.hp+' HP';
+    const label='P'+(u.i+1)+' · '+(u.kind==='tank'?'Tank '+(u.slot+1):'Infantry '+(u.slot-1))+' · '+u.hp+' HP';
     if(node.title!==label){
       node.title=label;node.setAttribute('aria-label',label);
       node.style.setProperty('--hp',hp*100+'%');node.classList.toggle('wrecked',!u.hp);
     }
-    node.classList.toggle('selected',u===t&&arena.phase!=='over');
+    const selected=u===t&&arena.phase!=='over',disabled=!ready||u.i!==arena.player||!u.hp;
+    if(node.disabled!==disabled)node.disabled=disabled;
+    node.classList.toggle('selected',selected);
+    if(node.getAttribute('aria-pressed')!==String(selected))node.setAttribute('aria-pressed',String(selected));
   }
-  if(arena.phase===prevPhase&&arena.player===prevPlayer)return;
-  prevPhase=arena.phase;prevPlayer=arena.player;
+  const newPhase=arena.phase!==prevPhase||arena.player!==prevPlayer;
+  if(!newPhase&&t.id===prevUnit)return;
+  prevPhase=arena.phase;prevPlayer=arena.player;prevUnit=t.id;
   document.documentElement.style.setProperty('--active',colours[arena.player]);
   for(let i=0;i<2;i++)$('wins'+(i+1)).textContent=wins[i]?'·'+wins[i]:'';
   const w=arena.wind;
   $('wind').textContent=w?'WIND '+(w<0?'←':'→')+' '+Math.abs(w):'WIND · CALM';
   $('wind').ariaLabel=w?'Wind '+Math.abs(w)+' of 7, blowing '+(w<0?'left':'right'):'Wind calm';
-  const ready=arena.phase==='aim';
   $('controls').disabled=!running;$('controls').hidden=!running;
   $('drive').hidden=!ready;
   $('drivePanel').hidden=!running;$('drive').closest('.drivebar').hidden=!running&&!ready;
   clearSteering();
   const name='P'+(t.i+1)+' · '+(t.kind==='tank'?'Tank ':'Infantry ')+(t.kind==='tank'?t.slot+1:t.slot-1);
-  canvas.setAttribute('aria-label',ready?'Battlefield. Next unit: '+name:'Battlefield with two squads, lake, bridge and building');
+  canvas.setAttribute('aria-label',ready?'Battlefield. Selected unit: '+name:'Battlefield with two squads, lake, bridge and building');
   if(ready){
-    $('turn').textContent=name+' ready';$('tip').textContent='Pass to P'+(t.i+1)+'. Start turn begins the clock.';
-    $('result').hidden=true;$('drive').focus({preventScroll:true});
+    $('turn').textContent=name+' selected';$('tip').textContent='P'+(t.i+1)+': pick a unit above, then start your turn.';
+    $('result').hidden=true;if(newPhase)$('drive').focus({preventScroll:true});
   }else if(running){
     controls();$('turn').textContent=name;$('driveGauge').max=DRIVE_SECONDS;
     $('driveLeft').focus({preventScroll:true});

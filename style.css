@@ -72,9 +72,12 @@ fieldset[hidden],.drivebar[hidden]{display:none}
 /* Five small health tiles per team, with the active unit outlined. */
 .squad{display:flex;gap:3px;flex:1;min-width:0}
 .p2 .squad{justify-content:flex-end}
-.unit-chip{position:relative;isolation:isolate;display:grid;place-content:center;min-width:18px;max-width:44px;flex:1;height:21px;border:1px solid #314758;border-radius:3px;color:inherit;font-size:clamp(8px,1.5vw,12px);font-weight:700;overflow:hidden}
+.unit-chip{position:relative;isolation:isolate;display:grid;place-content:center;min-width:18px;max-width:44px;flex:1;height:25px;min-height:0;padding:0;background:#14202c;border:1px solid #314758;border-radius:3px;color:inherit;font-size:clamp(8px,1.5vw,12px);font-weight:700;overflow:hidden}
 .unit-chip::before{content:"";position:absolute;z-index:-1;inset:0 auto 0 0;width:var(--hp,100%);background:currentColor;opacity:.19}
 .unit-chip.selected{border-color:currentColor}
+.unit-chip:enabled:hover{background:#253d4a;border-color:currentColor}
+.unit-chip:enabled.selected{background:currentColor}
+.unit-chip:enabled.selected .unit-name{color:#09151d}
 .unit-chip.wrecked{opacity:.32;text-decoration:line-through}
 .scoreboard{gap:5px}.tank-score{gap:4px}
 .controls:has(#drivePanel:not([hidden])) .drivebar{flex:0 1 325px}
@@ -86,7 +89,7 @@ fieldset[hidden],.drivebar[hidden]{display:none}
 }
 @media(max-width:440px){
  .controls:has(#drivePanel:not([hidden])) .drivebar{flex-basis:100%}
- .unit-chip{min-width:13px;height:18px}.squad{gap:2px}
+ .unit-chip{min-width:13px;height:25px}.squad{gap:2px}
 }
 
 @media(min-width:951px){
