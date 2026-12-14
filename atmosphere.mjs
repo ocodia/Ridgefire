@@ -81,15 +81,17 @@ export class Vapour {
   }
 }
 export class Atmosphere {
-  constructor(seed,wind){
-    this.air=new Vapour();this.wind=wind;this.time=0;this.rev=-1;this.wetRev=-1;this.nextFog=3;
+  constructor(seed,wind,gpu=null){
+    this.gpu=gpu;this.air=gpu??new Vapour();this.wind=wind;this.time=0;this.rev=-1;this.wetRev=-1;this.nextFog=3;
     this.rock=new Uint8Array(SIZE);this.seen=new WeakSet();this.positions=new WeakMap();this.plumes=[];this.eddies=[];
     this.random=seeded(seed^0x61a5eda);this.updated=false;
+    if(gpu)return;
     this.canvas=document.createElement('canvas');this.canvas.width=NX;this.canvas.height=NY;
     this.ctx=this.canvas.getContext('2d');this.image=this.ctx.createImageData(NX,NY);
     this.rock.fill(1);this.air.solid.fill(1);
   }
   airMask(arena){
+    if(this.gpu){this.gpu.sync(arena);return;}
     const changed=this.rev!==arena.terrainRev;
     if(changed){
       for(let y=1;y<NY-1;y++)for(let x=1;x<NX-1;x++){
@@ -107,7 +109,7 @@ export class Atmosphere {
   }
   openY(x,y){
     const i=clamp(Math.round(x),1,NX-2);
-    for(let j=clamp(Math.round(y),1,NY-2);j>=1;j--)if(!this.air.solid[j*NX+i])return j;
+    for(let j=clamp(Math.round(y),1,NY-2);j>=1;j--)if(!(this.gpu?this.gpu.isSolid(i,j):this.air.solid[j*NX+i]))return j;
     return 1;
   }
   step(arena){

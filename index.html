@@ -21,7 +21,8 @@
       <div id="wind" aria-label="Wind">WIND —</div>
       <div class="tank-score p2"><b>P2 <span id="wins2"></span></b><div class="squad" id="squad1" aria-label="Player 2 squad"></div></div>
     </div>
-    <div class="display"><canvas id="field" width="1104" height="512" role="img" aria-label="Side-on battlefield with two squads, waterways, a bridge and buildings"></canvas>
+    <div class="display"><canvas id="gpuScene" width="1104" height="512" aria-hidden="true" hidden></canvas><canvas id="field" width="1104" height="512" role="img" aria-label="Side-on battlefield with two squads, waterways, a bridge and buildings"></canvas>
+    <output id="perf" aria-live="off" aria-label="Performance">Starting experiment…</output>
     <div class="camera" role="group" aria-label="Battlefield camera">
       <label for="pan">MAP</label><input id="pan" type="range" min="0" aria-label="Pan battlefield">
       <button id="focusUnit" type="button" title="Follow the selected unit">Focus unit</button>

@@ -1,10 +1,14 @@
+import {GpuScene} from './gpu-scene.mjs';
 import {Rain} from './rain.mjs';
 import {Atmosphere} from './atmosphere.mjs';
 import {Sky} from './sky.mjs';
 import {WATER_WIDTH,WATER_HEIGHT} from './water.mjs';
 import {Arena,W,H,C,N,M,G,DRIVE_SECONDS,TANKS_PER_TEAM,tankTrackPose,types,strikeColumns,seeded,clamp} from './physics.mjs';
 const $=id=>document.getElementById(id);
-const canvas=$('field'),ctx=canvas.getContext('2d',{alpha:false});
+const canvas=$('field'),ctx=canvas.getContext('2d',{alpha:true});
+const gpuCanvas=$('gpuScene'),query=new URLSearchParams(location.search);
+let gpu=null,gpuState=query.get('gpu')==='off'?'CPU comparison':'Starting WebGPU';
+const perf={samples:[],sim:0,wet:0,air:0,draw:0,next:0};
 const settings=$('settings'),settingsToggle=settings.querySelector('summary');
 const viewW=canvas.width,maxPan=W-viewW,pan=$('pan'),focusUnit=$('focusUnit');
 pan.max=maxPan;
@@ -99,13 +103,15 @@ for(const c of [terrain,backdrop]){c.width=W;c.height=H;}
 const liquid=document.createElement('canvas');
 liquid.width=2*WATER_WIDTH;liquid.height=2*WATER_HEIGHT;
 const wet=liquid.getContext('2d'),pixels=wet.createImageData(liquid.width,liquid.height);
-let wetRev=-1;
-function paintWater(a){
+let wetRev=-1,wetLeft=-1,wetRight=-1;
+function paintWater(a,camera){
   const w=a.water;
   if(!w.count)return;
-  if(wetRev!==w.rev){
-    const data=pixels.data, width=liquid.width,height=liquid.height;
-    for(let y=0,i=0;y<height;y++)for(let x=0;x<width;x++,i+=4){
+  const start=performance.now(),width=liquid.width,height=liquid.height;
+  const lo=Math.max(0,Math.floor((camera/3)/16)*16),hi=Math.min(width,Math.ceil(((camera+viewW)/3)/16)*16);
+  if(wetRev!==w.rev||wetLeft!==lo||wetRight!==hi){
+    const data=pixels.data;
+    for(let y=0;y<height;y++)for(let x=lo,i=(y*width+lo)*4;x<hi;x++,i+=4){
       const fx=(x+.5)/2,fy=WATER_HEIGHT-(y+.5)/2;
       const amt=w.sampleFill(fx,fy);
       if(amt<.28){data[i+3]=0;continue;}
@@ -114,10 +120,11 @@ function paintWater(a){
       data[i]=rim?124:29;data[i+1]=rim?214:132;data[i+2]=rim?219:158;
       data[i+3]=(rim?240:199)*cover;
     }
-    wet.putImageData(pixels,0,0);wetRev=w.rev;
+    wet.putImageData(pixels,0,0,lo,0,hi-lo,height);wetRev=w.rev;wetLeft=lo;wetRight=hi;
   }
   ctx.save();ctx.imageSmoothingEnabled=false;
-  ctx.drawImage(liquid,0,H-WATER_HEIGHT*w.scale,W,WATER_HEIGHT*w.scale);
+  ctx.drawImage(liquid,lo,0,hi-lo,height,lo*3,H-WATER_HEIGHT*w.scale,(hi-lo)*3,WATER_HEIGHT*w.scale);
+  perf.wet+=performance.now()-start;
   ctx.restore();
 }
 function paintSpray(a){
@@ -322,19 +329,27 @@ function paintStrikePreview(a){
   }
   ctx.restore();
 }
-function paint(now){
+function paint(now,dt){
   if(rev!==arena.terrainRev){drawTerrain();rev=arena.terrainRev;}
   const camera=Math.round(cameraX),parallax=Math.round(camera*.72);
-  ctx.save();ctx.translate(-parallax,0);
-  ctx.drawImage(backdrop,0,0);
-  highSky.paint(ctx);
-  ctx.restore();
+  let accelerated=false;
+  if(gpu){
+    try{accelerated=gpu.draw(arena,camera,parallax,highSky.time,dt,reduced.matches);}
+    catch(e){gpuFallback(gpu,e.message);}
+  }
+  if(accelerated)ctx.clearRect(0,0,viewW,H);
+  else{
+    ctx.save();ctx.translate(-parallax,0);
+    ctx.drawImage(backdrop,0,0);
+    highSky.paint(ctx);
+    ctx.restore();
+  }
   ctx.save();ctx.translate(-camera,0);
-  paintWater(arena);
+  if(!accelerated)paintWater(arena,camera);
   ctx.drawImage(terrain,0,0);
   for(const b of arena.chunks)for(const [x,y,mat] of b.cells){ctx.fillStyle=materialColours[mat]??'#447583';ctx.fillRect(x,y+b.dy,C,C);}
   const a=arena, t=a.activeUnit;
-  if(!reduced.matches)atmosphere.paint(ctx);
+  if(!accelerated&&!reduced.matches)atmosphere.paint(ctx);
   paintSpray(a);
   const time=now/1000;
   for(const f of a.fireEffects())if(f.x>=camera-12&&f.x<=camera+viewW+12)paintFlame(f.x,f.y+(f.timber?9:0),f.fuel,time,f.x+f.y);
@@ -555,7 +570,9 @@ function hud(){
   }
 }
 function reset(next=crypto.getRandomValues(new Uint32Array(1))[0]){
-  planCache=null;seed=next>>>0;arena=new Arena(seed,{squads:true,starter});followCamera();setCamera(centreOn(arena.activeUnit.x));roster();rev=-1;wetRev=-1;prevPhase='';prevPlayer=-1;atmosphere=new Atmosphere(seed,arena.wind);highSky=new Sky(seed,arena.wind);rain=new Rain(seed);drawBackdrop();hud();
+  planCache=null;seed=next>>>0;arena=new Arena(seed,{squads:true,starter});followCamera();setCamera(centreOn(arena.activeUnit.x));roster();rev=-1;wetRev=-1;prevPhase='';prevPlayer=-1;atmosphere=new Atmosphere(seed,arena.wind,gpu);highSky=gpu?{time:0}:new Sky(seed,arena.wind);rain=new Rain(seed);drawBackdrop();
+  if(gpu)try{gpu.reset(backdrop,seed,arena.wind);}catch(e){gpuFallback(gpu,e.message);}
+  hud();
 }
 $('angle').addEventListener('input',e=>{arena.activeUnit.angle=Number(e.target.value);$('angleValue').value=e.target.value+'°';});
 $('power').addEventListener('input',e=>{arena.activeUnit.power=Number(e.target.value);$('powerValue').value=e.target.value+'%';});
@@ -723,24 +740,60 @@ document.addEventListener('keydown',e=>{
   }
   if(!e.repeat&&e.code==='Space'&&!e.target.closest('button,input,select,summary,textarea,a')){e.preventDefault();fire();}
 });
-const replay=new URLSearchParams(location.search).get('seed');
+function gpuFallback(scene,reason){
+  if(scene!==gpu)return;
+  gpu=null;gpuCanvas.hidden=true;gpuState='CPU fallback';
+  $('perf').title=reason??'WebGPU unavailable';
+  scene.dispose();atmosphere=new Atmosphere(seed,arena.wind);highSky=new Sky(seed,arena.wind);wetRev=-1;
+}
+async function startGpu(){
+  if(query.get('gpu')==='off')return;
+  try{
+    gpu=await GpuScene.open(gpuCanvas,gpuFallback);
+    gpu.reset(backdrop,seed,arena.wind);
+    atmosphere=new Atmosphere(seed,arena.wind,gpu);highSky={time:0};
+    gpuCanvas.hidden=false;gpuState='WebGPU visuals';
+  }catch(e){
+    if(gpu)gpuFallback(gpu,e.message);
+    else{gpuState='CPU fallback';$('perf').title=e.message;}
+  }
+}
+const replay=query.get('seed');
 reset(replay!==null&&/^\d{1,10}$/.test(replay)?Number(replay):Math.floor(Math.random()*0xffffffff));
+void startGpu();
 let then=performance.now(),acc=0,airClock=0,rainClock=0;
 const rainAt=x=>rain.at(x);
 function loop(now){
-  const dt=Math.min(.09,(now-then)/1000);acc=Math.min(.09,acc+dt);then=now;
+  const raw=now-then,dt=Math.min(.09,raw/1000);acc=Math.min(.09,acc+dt);then=now;
+  if(raw>0&&raw<500)perf.samples.push(raw);
   while(acc>=1/120){
     if(++rainClock%2===0&&arena.phase!=='over')rain.step(arena,1/60);
+    const start=performance.now();
     const original=new Set(arena.flashes),serial=arena.shotSerial;arena.step(1/120,rainAt);
+    perf.sim+=performance.now()-start;
     if(arena.shotSerial!==serial)beep(280,.046,.047,'square',81);
     if(arena.flashes.some(f=>!original.has(f)))beep(100,.3,.075,'triangle',29);
     if(!reduced.matches){
+      const start=performance.now();
       if(++airClock%4===0)atmosphere.step(arena);
-      highSky.step(atmosphere.wind,1/120);
+      if(gpu)highSky.time+=1/120;else highSky.step(atmosphere.wind,1/120);
+      perf.air+=performance.now()-start;
     }
     acc-=1/120;
   }
-  cameraStep(dt);paint(now);hud();requestAnimationFrame(loop);
+  const frameStart=performance.now();
+  cameraStep(dt);paint(now,dt);hud();
+  perf.draw+=performance.now()-frameStart;
+  if(now>=perf.next&&perf.samples.length>=12){
+    const n=perf.samples.length,average=perf.samples.reduce((a,b)=>a+b,0)/n;
+    const p95=perf.samples.sort((a,b)=>a-b)[Math.min(n-1,Math.floor(n*.95))];
+    const ms=x=>(x/n).toFixed(1);
+    $('perf').textContent=gpuState+' · '+Math.round(1000/average)+' fps · p95 '+p95.toFixed(0)+' ms';
+    $('perf').dataset.backend=gpu?'gpu':'cpu';
+    $('perf').dataset.shown=String(gpu?.submissions??0);
+    if(gpuState!=='CPU fallback')$('perf').title='Per frame: simulation '+ms(perf.sim)+' ms; air/sky '+ms(perf.air)+' ms; paint '+ms(perf.draw)+' ms; CPU water paint '+ms(perf.wet)+' ms.';
+    perf.samples.length=0;perf.sim=perf.wet=perf.air=perf.draw=0;perf.next=now+800;
+  }requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol))
