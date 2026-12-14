@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Arena,N,M,C,W,DRIVE_SECONDS,strikeColumns} from '../physics.mjs';
+import {Arena,N,M,C,W,DRIVE_SECONDS,strikeColumns,TIMBER,SQUAD_SIZE} from '../physics.mjs';
 const dt=1/120;
 const advance=(a,s)=>{for(let i=0;i<120*s;i++)a.step(dt);};
 function ready(a){
@@ -32,7 +32,7 @@ function loadFixture(){
     rect(868,256,68,4,6);rect(888,236,8,16,2);rect(936,236,8,12,2);
     rect(516,352,228,4,4);rect(516,356,8,24,4);rect(736,356,8,24,4);
     rect(624,356,8,84,4);
-  for(const [i,xs] of [[146,322,219,397,467],[1126,1009,1055,916,786]].entries())
+  for(const [i,xs] of [[146,322,219,397,467,42,76,110],[1126,1009,1055,916,786,1250,1300,1370]].entries())
     for(const [j,x] of xs.entries()){
       const t=a.team(i)[j];t.x=x;t.y=a.surface(x,270)-t.foot;
     }
@@ -40,10 +40,11 @@ function loadFixture(){
   return a;
 }
 const map=loadFixture;
-test('the prototype has 2 tanks and 3 infantry per side on one playable map',()=>{
+test('the prototype has 2 tanks and 6 infantry per side on one playable map',()=>{
   const a=map();
   for(const side of [0,1]){
-    assert.deepEqual(a.team(side).map(t=>t.kind),['tank','tank','infantry','infantry','infantry']);
+    assert.deepEqual(a.team(side).map(t=>t.kind),['tank','tank',...Array(6).fill('infantry')]);
+    assert.deepEqual(a.team(side).map(t=>t.id),Array.from({length:SQUAD_SIZE},(_,i)=>side*SQUAD_SIZE+i));
     for(const t of a.team(side)){
       assert.equal(t.shell,t.kind==='tank'?'he':'rifle');
       assert.ok(Number.isFinite(t.y)&&!a.solid(t.x,t.y-6));
@@ -62,7 +63,7 @@ test('turns alternate, rotate past defeated units, and share one move-and-fire b
   assert.ok(a.startDrive());assert.equal(a.driveTime,DRIVE_SECONDS);
   a.steer(1);const x=a.activeUnit.x;advance(a,.5);assert.ok(a.activeUnit.x>x);
   a.activeUnit.shell='dig';assert.ok(a.fire());assert.equal(a.activeUnit.ammo.dig,1);assert.equal(a.fire(),false);
-  ready(a);assert.equal(a.activeUnit.id,5);
+  ready(a);assert.equal(a.activeUnit.id,SQUAD_SIZE);
   a.startDrive();a.endDrive();ready(a);
   assert.equal(a.activeUnit.id,2);
   assert.equal(a.activeUnit.ammo.dig,1);
@@ -71,7 +72,7 @@ test('infantry move and use a grenade, bazooka or rifle within the active turn',
   for(const type of ['grenade','rocket','rifle']){
     const a=map();a.turnCursor[0]=2;const u=a.activeUnit;
     assert.equal(u.shell,'rifle');
-    assert.deepEqual(a.rounds(u),['rifle','grenade','rocket']);
+    assert.deepEqual(a.rounds(u),['rifle','grenade','rocket','flame']);
     assert.ok(a.startDrive());a.steer(1);const x=u.x;advance(a,.35);assert.ok(u.x>x);
     u.shell=type;
     const ammo=u.ammo[type];assert.ok(a.fire());assert.equal(a.phase,'shot');
@@ -109,12 +110,12 @@ test('glass breaks into shards and unsupported construction turns into collision
   a.phase='shot';ready(a);
   assert.ok(a.ground.includes(5));assert.equal(a.chunks.length,0);
 });
-test('a team only loses after all five units are down and the wreck settles',()=>{
+test('a team only loses after all eight units are down and the wreck settles',()=>{
   const a=map();const enemy=a.team(1);
-  for(const t of enemy.slice(0,4)){t.hp=0;t.broken=true;}
+  for(const t of enemy.slice(0,-1)){t.hp=0;t.broken=true;}
   assert.equal(a.hasLostTeam(),false);
-  a.startDrive();a.endDrive();ready(a);assert.equal(a.activeUnit.id,9);
-  a.hurt(enemy[4],60,enemy[4].x,enemy[4].y);
+  a.startDrive();a.endDrive();ready(a);assert.equal(a.activeUnit.id,2*SQUAD_SIZE-1);
+  const last=enemy.at(-1);a.hurt(last,60,last.x,last.y);
   a.phase='shot';advance(a,.2);assert.notEqual(a.phase,'over');
   ready(a);assert.equal(a.phase,'over');assert.equal(a.winner,0);
 });
@@ -174,7 +175,7 @@ test('each player can pick any living teammate before starting, including the sa
   const a=map();
   a.team(0)[3].hp=0;
   assert.equal(a.selectUnit(3),false);
-  assert.equal(a.selectUnit(9),false);
+  assert.equal(a.selectUnit(2*SQUAD_SIZE-1),false);
   assert.equal(a.selectUnit(42),false);
   assert.ok(a.selectUnit(4));assert.equal(a.activeUnit.id,4);
   assert.equal(a.driveTime,undefined);
@@ -183,14 +184,14 @@ test('each player can pick any living teammate before starting, including the sa
   assert.equal(a.selectUnit(4),false);assert.equal(a.activeUnit.id,2);
   a.endDrive();assert.equal(a.selectUnit(4),false);ready(a);
   assert.equal(a.player,1);
-  assert.equal(a.selectUnit(2),false);assert.ok(a.selectUnit(9));
-  assert.equal(a.activeUnit.id,9);
+  assert.equal(a.selectUnit(2),false);assert.ok(a.selectUnit(2*SQUAD_SIZE-1));
+  assert.equal(a.activeUnit.id,2*SQUAD_SIZE-1);
   a.startDrive();a.endDrive();ready(a);
   assert.ok(a.selectUnit(2));assert.equal(a.activeUnit.id,2);
 });
 
 test('large squad maps randomise geometry, supported terrain and spawns by seed',()=>{
-  const shapes=new Set(),layouts=new Set(),pools=new Set();
+  const shapes=new Set(),layouts=new Set(),pools=new Set(),profiles=new Set(),poolCounts=new Set(),lotCounts=new Set();
   for(let i=0;i<30;i++){
     const seed=i*7933, a=new Arena(seed,{squads:true}),b=new Arena(seed,{squads:true});
     assert.deepEqual(a.ground,b.ground);
@@ -199,6 +200,11 @@ test('large squad maps randomise geometry, supported terrain and spawns by seed'
     assert.ok(a.ground.includes(2)&&a.ground.includes(3)&&a.ground.includes(4));
     assert.ok(a.water.volume>80);assert.equal(a.water.diagnostics().solidHits,0);
     const [[lo,hi]]=a.water.seedAreas;
+    for(const side of [0,1]){
+      const xs=a.team(side).map(t=>t.x).sort((x,y)=>x-y);
+      assert.equal(xs.length,8);
+      assert.ok(xs.every((x,i)=>i===0||x-xs[i-1]>=24),'there is room to tap each spawn independently');
+    }
     for(const t of a.tanks){
       assert.ok(t.x>32&&t.x<W-32);
       assert.ok(t.i===0?t.x<lo:t.x>hi);
@@ -208,11 +214,25 @@ test('large squad maps randomise geometry, supported terrain and spawns by seed'
     }
     assert.ok(Math.max(...a.team(1).map(t=>t.x))-Math.min(...a.team(0).map(t=>t.x))>1250);
     a.detach();assert.equal(a.chunks.length,0,'all structures are supported at spawn');
+    profiles.add(a.mapProfile);poolCounts.add(a.water.seedAreas.length);
+    let roofs=0,last=false;
+    for(let x=0;x<W;x+=C){
+      const roof=a.material(x,a.surface(x))===3;
+      if(roof&&!last)roofs++;
+      last=roof;
+    }
+    // All roof styles have a continuous skyline and distinct dry building lots.
+    assert.ok(roofs>=6&&roofs<=8);
+    lotCounts.add(roofs);
+    for(const [left,right,y] of a.water.seedAreas)assert.ok(a.water.at(left+(right-left)*.36,y+15)>.4);
     shapes.add(a.surface(24));
     layouts.add(a.tanks.map(t=>t.x).join(','));
     pools.add(a.water.seedAreas[0].join(','));
   }
   assert.ok(shapes.size>7);assert.ok(layouts.size>25);assert.ok(pools.size>20);
+  assert.deepEqual([...profiles].sort(),['Highlands','Lowlands','Terraces']);
+  assert.deepEqual([...poolCounts].sort(),[1,2,3]);
+  assert.deepEqual([...lotCounts].sort(),[6,7,8]);
 });
 
 function digBank(dir,material=1,rise=52){
@@ -234,7 +254,8 @@ test('infantry cut a narrow tunnel into steep banks from either side without rem
     advance(a,2.5);
     assert.ok(dir*(t.x-600)>28);
     assert.equal(a.material(600+dir*22,307),0);
-    assert.equal(a.material(600+dir*22,292),1);
+    assert.equal(a.material(600+dir*22,292),TIMBER);
+    assert.equal(a.material(600+dir*22,288),1);
     assert.equal(a.material(600+dir*22,320),1);
     assert.ok(Math.abs(t.y-318)<2);
     a.steer(0);advance(a,.25);const rev=a.terrainRev;
@@ -335,16 +356,15 @@ test('Dig mode cuts a trench on flat ground and can deepen it without walking',(
   a.endDrive();assert.equal(a.digMode,false);
 });
 
-test('squad tanks stay on the lake bed and stop taking water damage after handoff',()=>{
+test('squad tanks stay on the lake bed and drown if they end their turn there',()=>{
   const a=new Arena(42,{squads:true}), [[lo,hi]]=a.water.seedAreas;
   const t=a.activeUnit;t.x=(lo+hi)/2-44;t.y=a.surface(t.x,390)-t.foot;
   assert.ok(a.startDrive());advance(a,.5);
   assert.equal(t.swimming,false);assert.ok(t.submerged);assert.ok(t.hp<100);
   a.endDrive();ready(a);
   assert.equal(a.player,1);
-  const hp=t.hp,bed=t.y;advance(a,1.8);
-  assert.equal(t.swimming,false);assert.equal(t.submerged,true);
-  assert.equal(t.y,bed);assert.equal(t.hp,hp);
+  assert.equal(t.hp,0);assert.ok(t.broken);
+  assert.ok(a.wreck.some(p=>p.unit===t.id&&p.rest));
 });
 test('squad tank tracks dig automatically with left and right movement',()=>{
   const a=map(),t=a.activeUnit;
@@ -564,5 +584,164 @@ test('rain and standing water put a building fire out before it consumes the bui
     assert.equal(a.structureFires.size,0);assert.equal(standingTiles(a),before);
     if(water)a.water.at=()=>0;
     advance(a,6);assert.equal(standingTiles(a),before,'the fire does not relight on its own');
+  }
+});
+
+test('a tank straddling the lips of a flooded trench settles instead of reversing every tick',()=>{
+  for(const mirrored of [false,true]){
+    const a=strikeMap(),t=a.team(1)[0];
+    a.ground.fill(0);
+    for(let col=0;col<N;col++){
+      const x=mirrored?W-C-col*C:col*C,y=x<600?344:x<624?384:320;
+      for(let row=y/C;row<M;row++)a.ground[row*N+col]=1;
+    }
+    for(const u of a.tanks)u.y=a.surface(u.x)-u.foot;
+    t.x=mirrored?W-610:610;t.y=336;
+    // Model the submerged hull without making this contact regression depend
+    // on wave timing or the bit-exact solver particle layout.
+    a.water.at=(x,y)=>Math.abs(x-t.x)<55&&y>=317?.95:0;
+    a.phase='shot';
+    advance(a,2.5);
+    assert.equal(a.phase,'aim','a passive tank on the lip must not block the handoff');
+    assert.equal(a.player,1);
+    assert.equal(t.hp,100);
+    assert.ok(!t.air&&t.y>300&&t.y<376);
+    const rest=[t.x,t.y];
+    advance(a,1);assert.deepEqual([t.x,t.y],rest);
+  }
+});
+
+test('portal fire consumes timber and drops the supported soil into a dug tunnel',()=>{
+  const [a,t]=digBank(1);
+  a.steer(1);advance(a,.65);a.toggleDig();advance(a,3.2);a.steer(0);
+  assert.ok(t.x>628);
+  assert.equal(a.material(622,293),TIMBER);
+  assert.equal(a.material(622,310),0);
+  a.endDrive();ready(a);
+  a.ignite(598,319);
+  assert.ok([...a.structureFires.values()].some(f=>f.timber),'fire at the open mouth reaches exposed lining');
+  let falling=false;
+  for(let n=0;n<120*12;n++){
+    a.step(dt);
+    falling||=a.chunks.some(chunk=>chunk.caveIn);
+  }
+  assert.ok(falling,'the unsupported roof fell as physical debris');
+  assert.notEqual(a.material(622,293),TIMBER);
+  assert.equal(a.material(622,316),5,'soil settles onto the passage floor as rubble');
+  assert.equal(a.material(650,322),1,'the collapse does not erase the terrain below');
+});
+test('open trenches are not lined, and submerged tunnel supports do not burn',()=>{
+  const [a]=digBank(1);
+  a.steer(1);advance(a,.65);a.toggleDig();advance(a,3);a.steer(0);
+  assert.equal(a.material(614,293),TIMBER);
+  assert.notEqual(a.material(582,293),TIMBER);
+  a.water.at=(x,y)=>x>=598&&y>=289?.9:0;
+  a.ignite(596,314);
+  advance(a,3);
+  assert.equal(a.material(614,293),TIMBER);
+  assert.equal(a.material(614,312),0);
+});
+
+test('walk-through timber posts keep a severed hillside supported when infantry surface',()=>{
+  const [a,t]=digBank(1);
+  a.steer(1);advance(a,.65);a.toggleDig();advance(a,3.4);
+  assert.ok(a.tunnelPosts.size>=2);
+  for(const p of a.tunnelPosts.values()){
+    assert.equal(a.ground[p.roof],TIMBER);
+    assert.ok(a.ground[p.foot]>0);
+    assert.equal(a.solid(p.x,(p.top+p.bottom)/2),false);
+  }
+  a.setDigPitch(-1);advance(a,4);
+  assert.ok(t.x>750&&Math.abs(t.y-266)<2,'infantry can walk through the passage and emerge');
+  assert.equal(a.surface(640),268,'the overlying hillside stays where it was');
+  assert.equal(a.material(628,310),0,'the entrance remains passable');
+  assert.ok(a.tunnelPosts.size>=3);
+  const post=[...a.tunnelPosts.values()].find(p=>p.x<630);
+  assert.ok(post);
+  a.steer(0);a.endDrive();ready(a);
+  a.ignite(post.x,post.bottom-2);
+  assert.ok(a.structureFires.has(post.roof),'exposed post carries flame to the roof');
+  advance(a,10);
+  assert.equal(a.tunnelPosts.has(post.roof),false);
+  assert.equal(a.material(post.x,post.bottom-2),5,'the burned section fills with rubble');
+});
+
+test('an untimed shot still ends the acting unit’s turn and drowns it if submerged',()=>{
+  const a=strikeMap(),t=a.activeUnit;
+  a.water.at=(x,y)=>Math.abs(x-t.x)<28&&y>270?.9:0;
+  assert.ok(a.startDrive());assert.ok(a.fire());
+  for(let n=0;n<120*8&&t.hp>0;n++)a.step(dt);
+  assert.equal(a.drownedUnit,t,'the submerged unit died from drowning, not its own shot');
+  ready(a);
+  assert.equal(t.hp,0);assert.equal(a.player,1);
+});
+test('end-turn buoyancy saves infantry in open water, but not under a flooded ceiling',()=>{
+  for(const trapped of [false,true]){
+    const a=strikeMap(),u=a.team(0)[2];a.selectUnit(u.id);
+    u.x=620;u.y=318;
+    // Keep the same waterline either side of the roof; only the ceiling can
+    // prevent the infantry from floating up to breathe.
+    a.water.at=(x,y)=>Math.abs(x-u.x)<25&&y>238?.9:0;
+    a.unitWaterline=t=>t===u?238:null;
+    if(trapped)for(let col=150;col<160;col++)a.ground[71*N+col]=1;
+    assert.ok(a.startDrive());advance(a,.25);
+    assert.ok(u.submerged);
+    a.endDrive();ready(a);
+    assert.equal(a.player,1);
+    if(trapped)assert.equal(u.hp,0);
+    else{assert.equal(u.hp,60);assert.ok(u.swimming&&!u.submerged);}
+  }
+});
+
+test('the turn timer applies the same drowning rule, but shallow puddles are safe',()=>{
+  for(const deep of [true,false]){
+    const a=strikeMap(),t=a.activeUnit;
+    a.water.at=(x,y)=>Math.abs(x-t.x)<28&&y>(deep?270:306)?.9:0;
+    assert.ok(a.startDrive());a.driveTime=.1;
+    advance(a,.25);assert.equal(a.phase,'rollout');
+    ready(a);assert.equal(a.player,1);
+    assert.equal(t.hp,deep?0:100);
+  }
+});
+
+test('infantry can dive, steer below the surface and rise on release',()=>{
+  const a=new Arena(42,{squads:true});
+  const [[lo,hi]]=a.water.seedAreas;
+  const swimmer=a.team(0)[2],passive=a.team(0)[3];
+  assert.ok(a.selectUnit(swimmer.id));
+  swimmer.x=(lo+hi)/2-46;swimmer.y=a.surface(swimmer.x,390)-swimmer.foot;
+  passive.x=(lo+hi)/2+51;passive.y=a.surface(passive.x,390)-passive.foot;
+  a.startDrive();advance(a,1.8);
+  assert.ok(swimmer.swimming&&!swimmer.submerged);
+  const surfaceY=swimmer.y,x=swimmer.x;
+  a.setSwimDown(true);advance(a,.48);
+  assert.ok(swimmer.submerged&&swimmer.y>surfaceY+15);
+  assert.ok(!passive.submerged,'only the acting infantry dives');
+  a.steer(-1);advance(a,.24);
+  assert.ok(swimmer.x<x-3);
+  a.steer(0);a.setSwimDown(false);advance(a,1.3);
+  assert.ok(!swimmer.submerged&&swimmer.y<surfaceY+6);
+  a.setSwimDown(true);advance(a,.45);assert.ok(swimmer.submerged);
+  a.endDrive();ready(a);assert.equal(swimmer.hp,60,'dive thrust stops at handoff and open water lets the unit surface');
+});
+test('flame bursts spend one charge, ignite nearby troops and cannot reach distant ones',()=>{
+  const a=strikeMap(),u=a.team(0)[2],[,,near,far]=a.team(1);
+  u.x=600;u.angle=0;near.x=675;far.x=770;u.shell='flame';
+  assert.ok(a.selectUnit(u.id));assert.ok(a.startDrive());
+  assert.ok(a.fire());assert.ok(a.flames.length>1);assert.equal(u.ammo.flame,3);
+  assert.equal(a.fire(),false);ready(a);
+  assert.ok(near.hp<60&&near.burn>0);assert.equal(far.hp,60);
+});
+test('solid cover and water block flame bursts while exposed timber catches',()=>{
+  for(const barrier of ['water','soil','timber']){
+    const a=strikeMap(),u=a.team(0)[2],v=a.team(1)[2];
+    u.x=600;u.angle=0;u.shell='flame';v.x=706;
+    if(barrier==='water')a.water.at=(x,y)=>x>=640&&x<660&&y>280?.9:0;
+    else for(let row=71;row<80;row++)a.ground[row*N+162]=barrier==='soil'?1:TIMBER;
+    a.selectUnit(u.id);a.startDrive();assert.ok(a.fire());
+    advance(a,.55);
+    if(barrier==='timber')assert.ok(a.structureFires.size>0);
+    else assert.equal(a.structureFires.size,0);
+    assert.equal(v.burn??0,0);
   }
 });

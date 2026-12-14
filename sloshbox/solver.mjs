@@ -21,7 +21,7 @@ export class Fluid {
    for(let y=0;y<NY;y++)this.solid[x*NY+y]=(x===0||x===NX-1||y<this.floor[x]||y===NY-1)?1:0;
   }
   const positions=[],velocities=[],tags=[];
-  for(let x=1.34;x<NX-1.3;x+=SPACING)for(let y=1.34;y<(preset==='vortex'?65:43)*SCALE+(preset==='wave'?28*SCALE*Math.exp(-(((x-48*SCALE)/(14*SCALE))**2)):0);y+=SPACING){
+  if(preset!=='empty')for(let x=1.34;x<NX-1.3;x+=SPACING)for(let y=1.34;y<(preset==='vortex'?65:43)*SCALE+(preset==='wave'?28*SCALE*Math.exp(-(((x-48*SCALE)/(14*SCALE))**2)):0);y+=SPACING){
    if(y<this.floor[Math.floor(x)]+RADIUS)continue;
    positions.push(x,y);let u=0,v=0;
    if(preset==='wave'){

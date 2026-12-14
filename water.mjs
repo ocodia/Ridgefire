@@ -8,7 +8,7 @@ const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
 // Game coordinates point down; Sloshbox coordinates point up. Keep cells square.
 export class Water extends Fluid {
   constructor(n,m,c,ground){
-    super('calm');
+    super('empty');
     Object.assign(this,{sceneW:n*c,sceneH:m*c,n,m,c,ground,scale:n*c/NX,clock:0,rev:0,idle:0,awake:false});
     this.seedAreas=[];this.droplets=[];
     this.gravity*=1.32;this.dragPerSecond=.19;

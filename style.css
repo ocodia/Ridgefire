@@ -69,7 +69,7 @@ fieldset:disabled{opacity:.64}
 #park{font-weight:bold;font-size:11px;white-space:nowrap}
 fieldset[hidden],.drivebar[hidden]{display:none}
 
-/* Five small health tiles per team, with the active unit outlined. */
+/* Eight small health tiles per team, with the active unit outlined. */
 .squad{display:flex;gap:3px;flex:1;min-width:0}
 .p2 .squad{justify-content:flex-end}
 .unit-chip{position:relative;isolation:isolate;display:grid;place-content:center;min-width:18px;max-width:44px;flex:1;height:25px;min-height:0;padding:0;background:#14202c;border:1px solid #314758;border-radius:3px;color:inherit;font-size:clamp(8px,1.5vw,12px);font-weight:700;overflow:hidden}
@@ -87,9 +87,14 @@ fieldset[hidden],.drivebar[hidden]{display:none}
  .controls:has(#drivePanel:not([hidden])) fieldset{flex-basis:100%}
  .controls:has(#drivePanel:not([hidden])) .drivebar{flex:1}
 }
+@media(max-width:520px){
+ .scoreboard{padding-inline:5px;column-gap:4px}
+ .tank-score{gap:3px}
+ .squad,.p2 .squad{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
+ .unit-chip{min-width:0;width:100%;max-width:none;height:27px}
+}
 @media(max-width:440px){
  .controls:has(#drivePanel:not([hidden])) .drivebar{flex-basis:100%}
- .unit-chip{min-width:13px;height:25px}.squad{gap:2px}
 }
 
 @media(min-width:951px){
@@ -106,6 +111,11 @@ fieldset[hidden],.drivebar[hidden]{display:none}
 
 #hop,#digMode{font-size:11px;font-weight:bold;color:var(--active);min-height:44px;padding-inline:4px}
 #hop:disabled{opacity:.5}
+#waterKeys{display:grid;gap:3px}
+#waterKeys[hidden],#swimDown[hidden]{display:none}
+#waterKeys.swimming button{min-height:23px;padding:0 2px;border-radius:5px;color:var(--active);font-size:10px;font-weight:bold}
+#swimDown{touch-action:none;user-select:none}
+#swimDown.is-held{background:var(--active);color:#09151d}
 
 #digMode[aria-pressed="true"]{background:var(--active);color:#09151d}
 @media (max-width:440px){

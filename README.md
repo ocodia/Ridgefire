@@ -4,7 +4,7 @@ A retro, two-player, pass-and-play arcade game. No build step, server-side code 
 
 ## Play
 
-Two players share a device. Each has two tanks and three infantry. Pick any surviving unit in your squad bar, then press **Start Turn** to begin its 30-second clock. Hold ←/→ or A/D to move. Your unit faces the way it moves. Aim and fire once, or choose **End Turn**. The last team standing wins.
+Two players share a device. Each has two tanks and six infantry. Pick any surviving unit in your squad bar, then press **Start Turn** to begin its 30-second clock. Hold ←/→ or A/D to move. Your unit faces the way it moves. Aim and fire once, or choose **End Turn**. The last team standing wins. Units still fully submerged after the turn settles drown. Infantry can hold Down or S to dive while swimming, then release it to rise. Their shared Flamethrower has four short-range bursts per side.
 
 - **Tanks:** HE, Digger and Split. Tracks grind into steep terrain. Tanks lose health while submerged during their driving turn.
 - **Infantry:** Grenade, bazooka and rifle. The rifle is selected by default and shows a dashed aim line. Hold into steep soil or loose rubble to dig, or press ↑ or W (or tap **Hop**) to clear a small gap. Grenades bounce on a fuse and bazookas can open cover. Special ammo is shared by each team.

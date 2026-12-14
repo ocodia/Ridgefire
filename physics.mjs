@@ -1,12 +1,14 @@
 import {Water} from './water.mjs';
-export const W=2040,H=512,C=4,N=W/C,M=H/C,G=218;
+export const W=2880,H=512,C=4,N=W/C,M=H/C,G=218;
 export const DRIVE_SECONDS=30;
+export const TANKS_PER_TEAM=2,INFANTRY_PER_TEAM=6,SQUAD_SIZE=TANKS_PER_TEAM+INFANTRY_PER_TEAM;
 export const DROWN_RATE=4;
+const FLAME_REACH=132,FLAME_TIME=.27;
 // Arcade HP per second at full heat; infantry can escape a brief exposure.
 const FIRE_DAMAGE={tank:2.8,infantry:28};
-const structureFuel=mat=>mat===2||mat===3||mat===BUILD_MATERIAL;
+const structureFuel=mat=>mat===2||mat===3||mat===BUILD_MATERIAL||mat===TIMBER;
 const fireSteps=[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
-export const BUILD_MIN=24,BUILD_MAX=192,BUILD_MATERIAL=7;
+export const BUILD_MIN=24,BUILD_MAX=192,BUILD_MATERIAL=7,TIMBER=8;
 export const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
 // The lower run is sampled independently of the rigid hull. Travel is
 // limited so the belt can follow ruts without stretching into a ravine.
@@ -45,6 +47,7 @@ export const types={
   grenade:{name:'Grenade',radius:37,damage:48},
   rocket:{name:'Bazooka',radius:44,damage:61},
   rifle:{name:'Rifle',radius:0,damage:4},
+  flame:{name:'Flamethrower',short:'Flame'},
   airburst:{name:'Split strike',radius:27,damage:31}
 };
 const strikeOffsets={fire:[-38,0,38],split:[-88,-44,0,44,88]};
@@ -63,7 +66,7 @@ export class Arena{
     this.rand=seeded(seed); this.ground=new Uint8Array(N*M);
 
     this.airCalls=[2,2];this.fires=[];this.airImpacts=[];
-    this.structureFires=new Map();this.structureFireClock=0;
+    this.structureFires=new Map();this.structureFireClock=0;this.caveIns=new Set();this.tunnelPosts=new Map();
     this.chunks=[];this.dust=[];this.flashes=[];this.shots=[];this.smoke=[];this.wake=[];this.wreck=[];this.chips=[];
     this.water=new Water(N,M,C,this.ground);this.waterGroundRev=0;
     this.chipRandom=seeded(seed^0x5380c2);
@@ -100,28 +103,28 @@ export class Arena{
       }
     }
     this.squads=squads;
-    this.bullets=[];this.burstQueue=[];this.surfaceWear=new Map();this.shotSerial=0;this.turnCursor=[0,0];
+    this.bullets=[];this.burstQueue=[];this.flames=[];this.flameScorched=new Set();this.surfaceWear=new Map();this.shotSerial=0;this.turnCursor=[0,0];
     const squadStarts=squads?this.buildSquadMap(seed,water):null;
     if(squads)this.player=starter;
     this.water.finish();
-    const loadouts=[{dig:2,split:2,grenade:4,rocket:3},{dig:2,split:2,grenade:4,rocket:3}];
+    const loadouts=Array.from({length:2},()=>({dig:2,split:2,grenade:4,rocket:3,flame:4}));
     const starts=squadStarts??spawns.map(x=>[x]);
     this.tanks=starts.flatMap((xs,i)=>xs.map((x,slot)=>{
-      const kind=!squads||slot<2?'tank':'infantry',foot=kind==='tank'?8:2;
+      const kind=!squads||slot<TANKS_PER_TEAM?'tank':'infantry',foot=kind==='tank'?8:2;
       return {x,y:this.surface(x)-foot,vy:0,hp:kind==='tank'?100:60,
-        i,slot,id:i*5+slot,kind,foot,facing:i?-1:1,wet:false,submerged:false,drown:0,bubbleClock:0,tread:0,rideY:null,
+        i,slot,id:i*(squads?SQUAD_SIZE:1)+slot,kind,foot,facing:i?-1:1,wet:false,submerged:false,drown:0,bubbleClock:0,tread:0,rideY:null,
         angle:kind==='tank'?54:32,power:kind==='tank'?68:56,shell:kind==='tank'?'he':'rifle',
         ammo:loadouts[i],air:false,tilt:0};
     }));
   }
   get activeUnit(){
-    return this.tanks[this.squads?this.player*5+this.turnCursor[this.player]:this.player];
+    return this.tanks[this.squads?this.player*SQUAD_SIZE+this.turnCursor[this.player]:this.player];
   }
   team(i){return this.tanks.filter(t=>t.i===i);}
   get winner(){return [0,1].find(i=>this.tanks.some(t=>t.i===i&&t.hp>0));}
   hasLostTeam(){return [0,1].some(i=>!this.tanks.some(t=>t.i===i&&t.hp>0));}
   rounds(t){
-    return t.kind==='infantry'?['rifle','grenade','rocket']:['he','dig','split'];
+    return t.kind==='infantry'?['rifle','grenade','rocket','flame']:['he','dig','split'];
   }
   selectUnit(id){
     if(!this.squads||this.phase!=='aim')return false;
@@ -131,6 +134,7 @@ export class Arena{
     return true;
   }
   advanceTurn(){
+    this.drownedUnit=null;
     if(this.hasLostTeam()){this.phase='over';return;}
     if(this.squads){
       const units=this.team(this.player),from=this.turnCursor[this.player];
@@ -149,63 +153,103 @@ export class Arena{
   buildSquadMap(seed,water){
     const r=seeded(seed^0xd23fe6ab), snap=x=>Math.round(x/C)*C;
     const range=(lo,hi)=>snap(lo+r()*(hi-lo));
-    const centre=range(W*.445,W*.555),half=range(156,188),level=range(366,394);
+    const profile=Math.floor(r()*3);
+    this.mapProfile=['Highlands','Terraces','Lowlands'][profile];
+    const centre=range(W*.465,W*.535),half=range(140,180),level=range(358,394);
     const left=centre-half,right=centre+half,shore=level-range(20,32);
-    const floor=level+range(48,64);
+    const basins=[{x:centre,half,level,shore,bed:level+range(48,64),blend:1.62}];
+    const spans=[left,right],dir=[-1,1];
+    for(let team=0;team<2;team++){
+      const edge=spans[team],sign=dir[team];
+      if(profile===2||r()<(profile===0?.30:.63)){
+        const waterline=range(340,377);
+        basins.push({x:edge+sign*range(875,889),half:range(44,56),level:waterline,
+          shore:waterline-20,bed:waterline+range(27,40),blend:1.52});
+      }
+    }
+    const starts=spans.map((edge,i)=>[range(524,552),range(282,306),range(745,769),
+      range(218,234),range(62,76)].map(d=>edge+dir[i]*d));
+    const reserves=seeded(seed^0x071c2e59);
+    for(let team=0;team<2;team++){
+      for(const d of [486,803,1091])starts[team].push(spans[team]+dir[team]*snap(d+(reserves()-.5)*8));
+    }
+    const lots=spans.flatMap((edge,i)=>{
+      const positions=[range(141,149),range(386,410),range(633,649)];
+      if(r()<.66)positions.push(range(1000,1020));
+      const roles=['shed','hall','tower'];
+      if(r()<.5)[roles[1],roles[2]]=[roles[2],roles[1]];
+      return positions.map((d,j)=>{
+        const kind=roles[j]??(r()<.5?'shed':'hall');
+        return {x:edge+dir[i]*d,kind,w:kind==='tower'?range(52,68):kind==='hall'?range(88,108):range(56,72)};
+      });
+    });
     const heights=new Float32Array(N);
-    const anchors=Array.from({length:18},()=>range(278,358));
+    const pitch=profile===0?156:profile===1?205:265;
+    const anchors=Array.from({length:Math.ceil(W/pitch)+2},(_,i)=>{
+      if(profile===0)return (i%2?range(218,296):range(318,370));
+      if(profile===1)return range(248,362);
+      return range(302,365);
+    });
+    const smooth=t=>t*t*(3-2*t),bandAngle=r()*Math.PI*2;
     for(let col=0;col<N;col++){
-      const x=col*C,u=x/W*(anchors.length-1),i=Math.floor(u),f=u-i;
-      let h=anchors[i]+(anchors[i+1]-anchors[i])*f*f*(3-2*f);
-      const q=Math.abs(x-centre)/half;
-      if(q<1.58){
-        const basin=shore+(floor-shore)*Math.max(0,1-q*q)**.8;
-        const blend=clamp((1.58-q)/.58,0,1);
-        h+= (basin-h)*blend;
+      const x=col*C,u=x/pitch,i=Math.floor(u),f=u-i;
+      const t=profile===1?smooth(clamp((f-.24)/.38,0,1)):smooth(f);
+      let h=anchors[i]+(anchors[i+1]-anchors[i])*t;
+      if(profile!==1){
+        const detail=profile===0?9:4;
+        h+=Math.sin(x/35+bandAngle)*detail+Math.sin(x/14)*detail*.28;
+      }
+      for(const basin of basins){
+        const q=Math.abs(x-basin.x)/basin.half;
+        if(q>=basin.blend)continue;
+        const shape=basin.shore+(basin.bed-basin.shore)*Math.max(0,1-q*q)**.86;
+        h+=(shape-h)*smooth(clamp((basin.blend-q)/(basin.blend-1.06),0,1));
       }
       heights[col]=snap(h);
     }
-    const spans=[left,right],dir=[-1,1];
-    const starts=spans.map((edge,i)=>[range(500,550),range(212,236),range(416,444),range(176,204),range(76,104)].map(d=>edge+dir[i]*d));
-    const lots=spans.map((edge,i)=>{
-      const x=edge+dir[i]*range(310,332),w=range(104,132);
-      return {x,w,floor:heights[x/C],storeys:r()<.57?2:1};
-    });
-    const blendPad=(x,left,right,y)=>{
-      const edge=x<left?left-x:x>right?x-right:0;
-      if(edge<32){const k=x/C;heights[k]=snap(y+(heights[k]-y)*edge/32);}
-    };
-    const pads=starts.flat().map(x=>({x,y:heights[x/C]}));
+    const pads=starts.flat().map(x=>({lo:x-15,hi:x+15,y:heights[x/C],feather:24}));
+    for(const lot of lots){
+      lot.lo=snap(lot.x-lot.w/2);
+      lot.floor=heights[lot.x/C];
+      pads.push({lo:lot.lo-4,hi:lot.lo+lot.w+4,y:lot.floor,feather:18});
+    }
     for(let col=0;col<N;col++){
       const x=col*C;
-      for(const pad of pads)blendPad(x,pad.x-12,pad.x+12,pad.y);
-      for(const lot of lots)blendPad(x,lot.x-lot.w/2,lot.x+lot.w/2,lot.floor);
-      for(let y=heights[col]/C;y<M;y++)this.ground[y*N+col]=1;
-      for(let y=0;y<heights[col]/C;y++)this.ground[y*N+col]=0;
+      let h=heights[col];
+      for(const {lo,hi,y,feather} of pads){
+        const edge=Math.max(lo-x,0,x-hi);
+        if(edge<feather)h+=(y-h)*smooth(1-edge/feather);
+      }
+      const row=snap(h)/C;heights[col]=row*C;
+      for(let y=0;y<M;y++)this.ground[y*N+col]=y>=row?1:0;
     }
-    if(water)this.water.pool(left/C,right/C,level/C);
+    if(water)for(const b of basins)this.water.pool((b.x-b.half)/C,(b.x+b.half)/C,b.level/C);
     const rect=(x,y,w,h,material)=>{
       for(let yy=y/C;yy<(y+h)/C;yy++)for(let xx=x/C;xx<(x+w)/C;xx++)
         this.ground[yy*N+xx]=material;
     };
-    const deck=shore-range(28,40);
+    const deck=shore-range(22,33);
     for(const x of [left-16,centre,right+8]){
       const base=Math.max(...Array.from(heights.slice(x/C,(x+8)/C)));
       rect(x,deck+4,8,base-deck-4,4);
     }
     rect(left-20,deck,right-left+44,4,4);
-    for(const {x,w,floor,storeys} of lots){
-      const x0=snap(x-w/2), roof=floor-storeys*52;
-      rect(x0,roof,w,4,3);
-      for(const f of [x0+20,x0+w-28])
-        rect(f,floor-48,8,48,2);
-      if(storeys===2){
-        rect(x0,floor-52,w,4,3);
-        rect(x0,roof+4,8,48,2);rect(x0+w-8,roof+4,8,48,2);
-        rect(x0+28,roof+24,w-56,4,6);
-      }else{
-        rect(x0,roof+4,8,16,2);rect(x0+w-8,roof+4,8,16,2);
-        rect(x0+32,roof+20,w-64,4,6);
+    for(const {lo:x,w,floor,kind} of lots){
+      const levels=kind==='tower'?3:kind==='hall'?2:1;
+      const storey=kind==='shed'?32:kind==='hall'?44:36;
+      const beam=(y,inset=0)=>rect(x+inset,y,w-2*inset,C,3);
+      for(let k=0;k<levels;k++){
+        const bottom=floor-k*storey,top=bottom-storey;
+        const inset=kind==='tower'&&k===2?8:0;
+        const post=k?inset:kind==='hall'?12:kind==='tower'?8:4;
+        const thickness=kind==='shed'?4:8;
+        beam(top,inset);
+        rect(x+post,top+C,thickness,storey-C,2);
+        rect(x+w-post-thickness,top+C,thickness,storey-C,2);
+        if(k>0&&w>42){
+          const frame=kind==='hall'?C:0;
+          rect(x+post+thickness,snap(top+storey/2)+frame,w-2*(post+thickness),C,6);
+        }
       }
     }
     return starts;
@@ -227,7 +271,7 @@ export class Arena{
     const dx=t.x-x,dy=t.y-7-y,steps=Math.ceil(Math.hypot(dx,dy)/4);
     for(let i=1;i<steps;i++){
       const mat=this.material(x+dx*i/steps,y+dy*i/steps);
-      if(mat>=2&&mat<=5||mat===BUILD_MATERIAL)return .45;
+      if(mat>=2&&mat<=5||mat===BUILD_MATERIAL||mat===TIMBER)return .45;
     }
     return 1;
   }
@@ -289,17 +333,54 @@ export class Arena{
     }
     return points;
   }
+  flamePath(t,spread=0,length=FLAME_REACH){
+    const a=t.angle*Math.PI/180+spread,dx=Math.cos(a)*t.facing,dy=-Math.sin(a);
+    const x0=t.x,y0=t.y-8,posts=[...this.tunnelPosts.values()].filter(p=>Math.abs(p.x-x0)<=length);
+    for(let d=0;d<=length;d+=3){
+      const x=x0+d*dx,y=y0+d*dy;
+      const ray={x0,y0,x,y,length:d};
+      if(x<0||x>=W||y<0||y>=H||this.water.at(x,y)>.36)return {...ray,blocked:true};
+      const mat=this.material(x,y);
+      if(mat)return {...ray,hot:true,mat};
+      const post=posts.find(p=>Math.abs(p.x-x)<2&&y>=p.top&&y<=p.bottom);
+      if(post)return {...ray,hot:true,post:post.roof};
+      const victim=this.hitUnit(x,y,{owner:t.id,age:0});
+      if(victim)return {...ray,hot:true,victim};
+    }
+    return {x0,y0,x:x0+dx*length,y:y0+dy*length,length};
+  }
+  updateFlames(dt){
+    let live=0;
+    for(const f of this.flames){
+      f.age+=dt;
+      if(f.age<FLAME_TIME+f.delay){this.flames[live++]=f;continue;}
+      if(!f.hot||this.water.at(f.x,f.y)>.36)continue;
+      if(f.post!==undefined)this.lightStructure(f.post);
+      if(f.victim?.hp&&this.water.at(f.victim.x,f.victim.y-8)<.36)
+        f.victim.burn=Math.max(f.victim.burn??0,1.2);
+      const bucket=Math.floor(f.x/9)+Math.floor(f.y/9)*W;
+      if(this.flameScorched.has(bucket))continue;
+      this.flameScorched.add(bucket);
+      if(structureFuel(f.mat))this.lightStructure(this.fireCell(Math.floor(f.x/C),Math.floor(f.y/C)));
+      else if(f.mat===1||f.mat===5)this.ignite(f.x,f.y,false);
+      this.plume(f.x,f.y,2,8,true);
+    }
+    this.flames.length=live;
+  }
   fire(){
     const t=this.activeUnit;
     if(this.strikeMode||this.buildMode||this.phase!==(this.squads?'drive':'aim')||!t.hp||!this.rounds(t).includes(t.shell))return false;
     if(t.shell in t.ammo&&!t.ammo[t.shell])return false;
-    const shot=this.launch(t);
     if(t.shell in t.ammo)t.ammo[t.shell]--;
-    if(t.shell==='rifle'){
+    if(t.shell==='flame'){
+      this.flameScorched.clear();
+      this.flames=[0,-.07,.07,-.15,.15,-.21,.21].flatMap((spread,i)=>
+        [0,1,2].map(j=>({...this.flamePath(t,spread,FLAME_REACH-i*5),age:0,delay:j*.085+i*.009})));
+    }else if(t.shell==='rifle'){
       const fan=[0,-.024,.021,-.05,.048,-.016,.033,-.034,.059,-.061];
       this.burstQueue=fan.map((spread,i)=>this.rifleRound(t,spread,i));
       this.updateRifle(0);
-    }else this.shots.push(shot);
+    }else this.shots.push(this.launch(t));
     t.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;this.digUp=false;
     this.driveDir=this.driveVx=0;this.phase='shot';this.quiet=0;return true;
   }
@@ -328,6 +409,10 @@ export class Arena{
   *fireEffects(){
     yield* this.fires;
     yield* this.structureFires.values();
+    for(const [i,post] of this.tunnelPosts){
+      const fire=this.structureFires.get(i);
+      if(fire)yield {x:post.x,y:post.bottom-12,fuel:fire.fuel*.8,timber:true};
+    }
   }
   fireCell(col,row){
     return col>=0&&col<N&&row>=0&&row<M-2?row*N+col:-1;
@@ -337,10 +422,14 @@ export class Arena{
     return w.at(x,y-3)>.4||w.at(x-3,y+1)>.4||
       w.at(x+3,y+1)>.4||w.at(x,y+5)>.4;
   }
+  timberPostWet(i){
+    const post=this.tunnelPosts.get(i);
+    return !!post&&this.water.at(post.x,(post.top+post.bottom)/2)>.46;
+  }
   lightStructure(i){
     if(!structureFuel(this.ground[i])||this.structureFires.has(i))return;
     const x=(i%N)*C+2,y=Math.floor(i/N)*C;
-    if(!this.structureWet(x,y))this.structureFires.set(i,{x,y,fuel:1,age:0,wear:0,spread:false});
+    if(!this.structureWet(x,y)&&!this.timberPostWet(i))this.structureFires.set(i,{x,y,fuel:1,age:0,wear:0,spread:false,timber:this.ground[i]===TIMBER});
   }
   updateStructureFires(dt,rainAt){
     if(!this.structureFires.size){this.structureFireClock=0;return;}
@@ -352,7 +441,7 @@ export class Arena{
     const next=new Set();
     for(const [i,f] of this.structureFires){
       const mat=this.ground[i];
-      if(!structureFuel(mat)||this.structureWet(f.x,f.y)){this.structureFires.delete(i);continue;}
+      if(!structureFuel(mat)||this.structureWet(f.x,f.y)||this.timberPostWet(i)){this.structureFires.delete(i);continue;}
       const rain=rainAt(f.x);
       f.fuel=clamp(f.fuel+elapsed*(.11-.88*rain),0,1);
       if(f.fuel<=.06){this.structureFires.delete(i);continue;}
@@ -372,7 +461,8 @@ export class Arena{
       }
       // Supports last longer than roof/deck tiles, then give way to rubble.
       f.wear+=elapsed*f.fuel*Math.max(0,1-rain*1.4);
-      if(f.wear<(mat===2?2.5:1.75))continue;
+      if(f.wear<(mat===2?2.5:mat===TIMBER?1.3:1.75))continue;
+      if(mat===TIMBER)this.caveIns.add(i);
       this.ground[i]=0;this.structureFires.delete(i);this.surfaceWear.delete(i);changed=true;
       if((i%3)===0&&this.dust.length<380){
         this.grit(f.x,f.y,0,-13);this.dust.at(-1).material=5;
@@ -399,10 +489,26 @@ export class Arena{
       if(lit.length===4)break;
     }
   }
-  ignite(x,y){
+  ignite(x,y,splash=true){
+    // Heat at a portal can reach exposed timber, but not through the hillside.
+    const visible=(lx,ly)=>{
+      const d=Math.hypot(lx-x,ly-y);
+      if(d>28||this.solid(lx,ly))return false;
+      for(let j=2;j<d-1;j+=2)
+        if(this.solid(x+(lx-x)*j/d,y-2+(ly-y+2)*j/d))return false;
+      return true;
+    };
+    if(splash)for(const [i,post] of this.tunnelPosts)
+      if(visible(post.x,clamp(y-3,post.top+1,post.bottom-2)))this.lightStructure(i);
+    const col=Math.floor(x/C),row=Math.floor(y/C);
+    if(splash)for(let ty=row-7;ty<=row+7;ty++)for(let tx=col-7;tx<=col+7;tx++){
+      const i=this.fireCell(tx,ty);
+      if(this.ground[i]!==TIMBER)continue;
+      if(visible(tx*C+2,(ty+1)*C+1))this.lightStructure(i);
+    }
     const victim=this.tanks.find(t=>t.hp&&Math.abs(t.x-x)<9&&Math.abs(t.y-y)<24);
-    if(victim&&this.water.at(x,y)<.4)victim.burn=Math.max(victim.burn??0,1);
-    for(let dx=-16;dx<=16;dx+=8){
+    if(splash&&victim&&this.water.at(x,y)<.4)victim.burn=Math.max(victim.burn??0,1);
+    for(let dx=splash?-16:0;dx<=(splash?16:0);dx+=8){
       const px=x+dx;
       if(px<2||px>=W-2)continue;
       const floor=this.surface(px,Math.max(0,y-20));
@@ -511,13 +617,14 @@ export class Arena{
       this.surfaceWear.set(k,{hits,mat});return false;
     }
     this.surfaceWear.delete(k);
+    if(mat===TIMBER)this.caveIns.add(k);
     this.ground[k]=0;this.terrainRev++;return true;
   }
   startDrive(){
     if(this.phase!=='aim'||!this.activeUnit.hp)return false;
     this.strikeMode=false;this.buildMode=false;this.buildAngle=0;this.buildLength=96;
     this.activeUnit.digging=false;this.digMode=false;this.digDown=false;this.digUp=false;this.digGrade=null;this.trenchClock=0;this.tunnel=null;this.tunnelDir=0;
-    this.phase='drive'; this.driveTime=DRIVE_SECONDS; this.driveDir=0; this.driveVx=0; this.quiet=0; this.trackBite=0; this.trackDust=0;
+    this.swimDown=false;this.phase='drive'; this.driveTime=DRIVE_SECONDS; this.driveDir=0; this.driveVx=0; this.quiet=0; this.trackBite=0; this.trackDust=0;
     return true;
   }
   steer(dir){
@@ -534,6 +641,9 @@ export class Arena{
   setDigPitch(pitch){
     const digging=this.phase==='drive'&&this.digMode&&this.activeUnit.kind==='infantry';
     this.digDown=digging&&pitch>0;this.digUp=digging&&pitch<0;
+  }
+  setSwimDown(held){
+    this.swimDown=!!held&&this.phase==='drive'&&this.activeUnit.kind==='infantry'&&!this.strikeMode&&!this.buildMode;
   }
   setDigDown(held){this.setDigPitch(held?1:0);}
   unitWaterline(t){
@@ -558,12 +668,17 @@ export class Arena{
     const depth=11+1.7*Math.sin(this.floatTime*3.8+t.id*.9);
     const target=line+depth;
     if(!t.swimming&&t.vy>0)t.vy*=.24;
-    const dv=(target-t.y)*52-t.vy*12;
+    const diving=this.phase==='drive'&&t===this.activeUnit&&this.swimDown&&!this.buildMode&&!this.strikeMode;
+    const dv=diving?(62-t.vy)*12:(target-t.y)*52-t.vy*12;
     t.swimming=true;t.waterline=line;t.air=false;t.hopping=false;t.waterHop=false;t.rideY=null;
     t.vy=clamp(t.vy+dv*dt,-75,75);
     const y=t.y+t.vy*dt,head=20,span=3;
     if(t.vy<0&&[-span,0,span].some(dx=>this.solid(t.x+dx,y-head)))t.vy=0;
-    else t.y=Math.min(y,this.surface(t.x,t.y+1)-t.foot);
+    else{
+      const bed=Math.min(...[-span,0,span].map(dx=>this.surface(t.x+dx,t.y+1)))-t.foot;
+      t.y=Math.min(y,bed);
+      if(y>=bed&&t.vy>0)t.vy=0;
+    }
     this.updateSubmersion(t,dt,false);
   }
   waterTakeoff(t){
@@ -726,6 +841,48 @@ export class Arena{
     if(x!==t.x&&(!t.swimming||dir))t.facing=Math.sign(x-t.x);
     t.roll=(t.roll??0)+x-t.x;t.x=x;
   }
+  shoreTunnel(cut){
+    const roofs=new Map();
+    for(const i of cut){
+      const col=i%N;
+      if(!roofs.has(col)||i<roofs.get(col))roofs.set(col,i);
+    }
+    for(const [col,i] of roofs){
+      const roof=i-N,mat=this.ground[roof];
+      // Replace the solid underside without reducing the usable headroom.
+      if(mat!==TIMBER&&(mat!==1||this.ground[roof-N]!==1))continue;
+      let foot=i;
+      while(foot<i+N*14&&this.ground[foot]===0)foot+=N;
+      const rows=(foot-i)/N;
+      if(rows<5||!this.ground[foot]||this.ground[foot]===TIMBER)continue;
+      this.ground[roof]=TIMBER;this.surfaceWear.delete(roof);
+
+      const existing=this.tunnelPosts.get(roof);
+      if(existing){existing.foot=foot;existing.bottom=Math.floor(foot/N)*C;continue;}
+      const x=col*C+2,top=Math.floor(i/N)*C,bottom=Math.floor(foot/N)*C;
+      const close=[...this.tunnelPosts.values()].some(p=>this.ground[p.roof]===TIMBER&&
+        Math.abs(p.x-x)<C*4&&Math.abs(p.top-top)<=C*3);
+      if(!close)this.tunnelPosts.set(roof,{roof,foot,x,top,bottom});
+    }
+  }
+  collapseTunnels(){
+    if(!this.caveIns.size)return;
+    let changed=false;
+    for(const i of this.caveIns){
+      if(this.ground[i]||this.ground[i+N])continue;
+      const x=(i%N)*C,y=Math.floor(i/N)*C,cells=[];
+      let lip=y-C;
+      // A bounded layer of loose ceiling drops into this section of the passage.
+      for(let j=i-N;j>=Math.max(N,i-6*N);j-=N){
+        if(this.ground[j]!==1&&this.ground[j]!==5)break;
+        this.ground[j]=0;this.surfaceWear.delete(j);
+        cells.push([x,lip,5]);lip-=C;
+      }
+      if(cells.length){this.chunks.push({cells,floor:[[x,y-C]],dy:0,vy:0,caveIn:true});changed=true;}
+    }
+    this.caveIns.clear();
+    if(changed){this.terrainRev++;this.detach();}
+  }
   cutDiagonal(t,dir,pitch,dt,wet){
     const stride=C*2,x=t.x+dir*stride,oldFloor=Math.round((t.y+t.foot)/C)*C;
     const grade=oldFloor+pitch*C;
@@ -743,7 +900,7 @@ export class Arena{
       const bottom=Math.min(M-3,Math.floor((floor-1)/C));
       for(let row=top;row<=bottom;row++){
         const i=row*N+col,mat=this.ground[i];
-        if(mat&&mat!==1&&mat!==5)return false;
+        if(mat&&mat!==1&&mat!==5&&mat!==TIMBER)return false;
         if(mat)cut.push(i);
       }
     }
@@ -762,6 +919,7 @@ export class Arena{
         this.dust.at(-1).material=mat;
       }
     }
+    this.shoreTunnel(cut);
     t.x=x;t.y=grade-t.foot;t.vy=0;t.roll=(t.roll??0)+dir*stride;
     this.terrainRev++;this.detach();
     return true;
@@ -795,6 +953,7 @@ export class Arena{
         this.dust.at(-1).material=mat;
       }
     }
+    this.shoreTunnel(cut);
     if(dx){t.x=x;t.roll=(t.roll??0)+dx;}
     this.terrainRev++;this.detach();
     return true;
@@ -814,12 +973,12 @@ export class Arena{
     t.digSwing=(t.digSwing??0)+dt*20;
     job.time+=dt;
     if(job.time<(wet?.23:.14))return;
-    let removed=false;
+    const cut=[];
     const r=this.trackRandom;
     for(let row=top;row<=bottom;row++){
       const i=row*N+col,mat=this.ground[i];
       if(!mat)continue;
-      this.ground[i]=0;this.surfaceWear.delete(i);removed=true;
+      this.ground[i]=0;this.surfaceWear.delete(i);cut.push(i);
       if(this.dust.length<430){
         const px=dir>0?col*C-.6:(col+1)*C+.6;
         this.grit(px,row*C+2,-dir*(22+r()*37),-14-r()*42);
@@ -827,7 +986,7 @@ export class Arena{
       }
     }
     this.tunnel=null;
-    if(removed){this.terrainRev++;this.detach();}
+    if(cut.length){this.shoreTunnel(cut);this.terrainRev++;this.detach();}
   }
   grindTrack(t,dir,straining,dt){
     const r=this.trackRandom,tx=t.x+dir*(straining?13:-9),roof=t.y+6;
@@ -896,6 +1055,7 @@ export class Arena{
         if(dx*dx+dy*dy>rr||!this.ground[j*N+i])continue;
         const material=this.ground[j*N+i];
         if(structureFuel(material))struckBuilding=true;
+        if(material===TIMBER)this.caveIns.add(j*N+i);
         this.structureFires.delete(j*N+i);
         this.surfaceWear.delete(j*N+i);this.ground[j*N+i]=0;
         if(this.dust.length<430&&this.rand()<(material>1?.58:.24)){
@@ -909,6 +1069,8 @@ export class Arena{
     this.water.burst(x,y,rad*1.8,this.fx);
     this.flashes.push({x,y,rad,life:.36});
     if(struckBuilding)this.lightBlastEdge(x,y,rad);
+    for(const [i,p] of this.tunnelPosts)
+      if(Math.hypot(p.x-x,clamp(y,p.top,p.bottom)-y)<=rad)this.lightStructure(i);
     for(const t of this.tanks){
       if(t.hp<=0)continue;
       const d=Math.hypot(t.x-x,t.y-y);
@@ -1047,13 +1209,24 @@ export class Arena{
   }
   detach(){
     const seen=new Uint8Array(N*M),q=new Int32Array(N*M);
-    const g=this.ground;
+    const g=this.ground,braces=new Map();
+    // These links only transmit structural support. They are not terrain,
+    // so neither units nor liquid collide with the posts in the foreground.
+    for(const [roof,post] of this.tunnelPosts){
+      if(g[roof]!==TIMBER||!g[post.foot]){
+        this.tunnelPosts.delete(roof);continue;
+      }
+      const list=braces.get(post.foot)??[];
+      list.push(roof);braces.set(post.foot,list);
+    }
     const fill=(start,tail=1)=>{
       let head=0;
       while(head<tail){
         const p=q[head++],x=p%N;
         const add=n=>{if(g[n]&&!seen[n]){seen[n]=1;q[tail++]=n;}};
         if(x>0)add(p-1);if(x<N-1)add(p+1);if(p>=N)add(p-N);if(p<(M-1)*N)add(p+N);
+        const list=braces.get(p);
+        if(list)for(const roof of list)add(roof);
       }
       return tail;
     };
@@ -1069,7 +1242,7 @@ export class Arena{
       const cells=[];
       for(let k=0;k<len;k++){
         const p=q[k],x=p%N,y=Math.floor(p/N),mat=g[p];g[p]=0;cells.push([x*C,y*C,mat]);
-        this.structureFires.delete(p);
+        this.structureFires.delete(p);this.tunnelPosts.delete(p);
       }
       if(len>=4&&cells.some(c=>c[2]!==6)){
         const floor=new Map();
@@ -1085,6 +1258,7 @@ export class Arena{
     this.updateEffects(dt);
     this.updateFires(dt,rainAt);
     this.updateRifle(dt);
+    this.updateFlames(dt);
     this.updateChips(dt);
     this.moveBubbles(dt);
     for(const f of this.flashes)f.life-=dt;
@@ -1141,6 +1315,7 @@ export class Arena{
         return [-66,0,66].map((v,i)=>({...s,child:true,vx:s.vx+v,vy:8+i*8}));
       return [s];
     });
+    this.collapseTunnels();
     this.chunks=this.chunks.filter(p=>{
       p.vy+=G*dt;const next=p.dy+p.vy*dt;
       for(const [x,y] of p.floor){
@@ -1166,7 +1341,7 @@ export class Arena{
       }
       p.dy=next;
       for(const t of this.tanks){
-        if(!t.hp||p.vy<95)continue;
+        if(!t.hp||p.vy<(p.caveIn?38:95))continue;
         if(p.floor.some(([x,y])=>Math.abs(x+2-t.x)<10&&Math.abs(y+4+p.dy-(t.y-10))<3)){
           const hit=p.hit??=new Set();
           if(!hit.has(t.id)){this.hurt(t,23,t.x,t.y-20);t.vy+=50;hit.add(t.id);}
@@ -1181,7 +1356,14 @@ export class Arena{
       if(t.hp<=0)continue;
       if(t.kind==='infantry'&&(!t.hopping||t.vy>=0)){
         const line=this.unitWaterline(t);
-        if(line!==null){this.floatUnit(t,line,dt);continue;}
+        if(line!==null){
+          const oldY=t.y;
+          this.floatUnit(t,line,dt);
+          // Give the acting infantry time to float clear, unless a ceiling
+          // actually stops their ascent.
+          if(t===this.activeUnit&&t.submerged&&t.y<oldY-.015)shifting=true;
+          continue;
+        }
       }
       t.swimming=false;
       if(waiting){
@@ -1212,7 +1394,14 @@ export class Arena{
         if(Number.isFinite(l)&&Number.isFinite(r)){
           const lean=clamp(Math.atan2(r-l,span*2),-.61,.61);
           t.tilt+=(lean-t.tilt)*(1-Math.exp(-(driving?12:28)*dt));
-          if(this.phase==='shot'&&Math.abs(r-l)>18)t.x=clamp(t.x+Math.sign(r-l)*46*dt,-16,W+16);
+          if(this.phase==='shot'&&Math.abs(r-l)>18){
+            const dir=Math.sign(r-l),dx=dir*46*dt;
+            const nextGrade=floor(span+dx)-floor(-span+dx);
+            // Opposite lips of a narrow crater can swap which end supports
+            // the hull over one tick. Brace at that contact instead of
+            // stepping onto the opposite slope and sliding straight back.
+            if(!(dir*nextGrade<0))t.x=clamp(t.x+dx,-16,W+16);
+          }
         }else if((this.phase==='shot'||this.phase==='rollout')&&!Number.isFinite(mid)){
           const slip=Number.isFinite(l)?1:Number.isFinite(r)?-1:0;
           t.x=clamp(t.x+slip*42*dt,-16,W+16);
@@ -1235,10 +1424,16 @@ export class Arena{
     else if(this.phase==='aim'&&knockout){this.phase='rollout';this.driveDir=this.driveVx=this.quiet=0;}
 
     if(this.phase==='shot'||this.phase==='rollout'){
-      if(shifting||this.shots.length||this.bullets.length||this.burstQueue.length||this.chunks.length||this.wreck.some(p=>!p.rest)||this.tanks.some(t=>t.hp>0&&t.air)||(this.phase==='rollout'&&Math.abs(this.driveVx)>1))this.quiet=0;
+      if(shifting||this.shots.length||this.bullets.length||this.burstQueue.length||this.flames.length||this.chunks.length||this.wreck.some(p=>!p.rest)||this.tanks.some(t=>t.hp>0&&t.air)||(this.phase==='rollout'&&Math.abs(this.driveVx)>1))this.quiet=0;
       else this.quiet+=dt;
       if(this.quiet>.66){
-        this.advanceTurn();
+        const unit=this.activeUnit;
+        if(unit.hp>0&&unit.submerged){
+          unit.hp=0;
+          this.drownedUnit=unit;
+          this.breakUnit(unit);
+          this.quiet=0;
+        }else this.advanceTurn();
       }
     }
   }

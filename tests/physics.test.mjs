@@ -130,18 +130,15 @@ test('submersion bubbles and damage stop at air; staying under is fatal',()=>{
   surface=271;advance(a,25);
   assert.equal(t.hp,0);assert.ok(t.broken);advance(a,7);assert.equal(a.phase,'over');
 });
-test('settling completes before handover and a submerged tank does not die while the opponent waits',()=>{
+test('an idle submerged tank survives the opponent’s turn, but drowns if it ends its own turn underwater',()=>{
   const a=driveArena(),t=a.tanks[0];
-  t.hp=30;a.water.at=(x,y)=>x<430&&y>260?1:0;
-  a.startDrive();advance(a,1);assert.equal(t.hp,26);
+  a.player=1;t.hp=30;a.water.at=(x,y)=>x<430&&y>260?1:0;
+  a.startDrive();advance(a,2);a.endDrive();advance(a,1.5);
+  assert.equal(a.player,0);assert.equal(t.hp,30);
+  a.startDrive();advance(a,1);assert.equal(t.hp,30-DROWN_RATE);
   t.y-=14;t.air=true;
-  a.endDrive();advance(a,.3);assert.equal(a.phase,'rollout');
-  advance(a,2);assert.equal(a.phase,'aim');assert.equal(a.player,1);
-  const parked=[t.x,t.y,t.hp];
-  advance(a,90);assert.deepEqual([t.x,t.y,t.hp],parked);
-  a.startDrive();advance(a,5);assert.equal(t.hp,parked[2]);
-  a.endDrive();advance(a,1.5);assert.equal(a.player,0);
-  a.startDrive();advance(a,2);assert.equal(t.hp,parked[2]-2*DROWN_RATE);
+  a.endDrive();advance(a,.3);assert.equal(a.phase,'rollout');assert.ok(t.hp>0);
+  advance(a,8);assert.equal(a.phase,'over');assert.equal(t.hp,0);
 });
 test('terrain or water changes cannot make a parked tank drift between actions',()=>{
   const a=driveArena(),t=a.tanks[0],parked=[t.x,t.y,t.hp];
