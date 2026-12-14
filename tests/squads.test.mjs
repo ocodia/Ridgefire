@@ -227,7 +227,9 @@ function digBank(dir,material=1,rise=52){
 test('infantry cut a narrow tunnel into steep banks from either side without removing the roof',()=>{
   for(const dir of [-1,1]){
     const [a,t]=digBank(dir);
-    a.steer(dir);advance(a,.33);
+    a.steer(dir);advance(a,.65);
+    assert.equal(t.digging,false);assert.equal(a.terrainRev,1);
+    assert.ok(a.toggleDig());advance(a,.08);
     assert.ok(t.digging);assert.equal(a.material(600+dir*10,307),1);
     advance(a,2.5);
     assert.ok(dir*(t.x-600)>28);
@@ -237,13 +239,13 @@ test('infantry cut a narrow tunnel into steep banks from either side without rem
     assert.ok(Math.abs(t.y-318)<2);
     a.steer(0);advance(a,.25);const rev=a.terrainRev;
     advance(a,.6);assert.equal(a.terrainRev,rev);assert.equal(t.digging,false);
-    a.steer(-dir);advance(a,2.5);assert.ok(dir*(t.x-600)<0,'can walk back out');
+    a.toggleDig();a.steer(-dir);advance(a,2.5);assert.ok(dir*(t.x-600)<0,'can walk back out');
   }
 });
 test('infantry climb walkable steps without digging and cannot dig through masonry',()=>{
   const [a,t]=digBank(1,1,4);a.steer(1);advance(a,.6);
   assert.ok(t.x>620);assert.equal(a.terrainRev,1);
-  const [b,u]=digBank(1,2);b.steer(1);advance(b,1.2);
+  const [b,u]=digBank(1,2);b.steer(1);advance(b,.6);b.toggleDig();advance(b,1.2);
   assert.ok(u.x<600);assert.equal(u.digging,false);assert.equal(b.terrainRev,1);
 });
 
@@ -331,4 +333,27 @@ test('Dig mode cuts a trench on flat ground and can deepen it without walking',(
   a.setDigDown(false);const rev=a.terrainRev;
   advance(a,.5);assert.equal(a.terrainRev,rev);
   a.endDrive();assert.equal(a.digMode,false);
+});
+
+test('squad tanks on the lake bed float up after ending the turn, not during it',()=>{
+  const a=new Arena(42,{squads:true}), [[lo,hi]]=a.water.seedAreas;
+  const t=a.activeUnit;t.x=(lo+hi)/2-44;t.y=a.surface(t.x,390)-t.foot;
+  const bed=t.y;
+  assert.ok(a.startDrive());advance(a,.5);
+  assert.equal(t.swimming,false);assert.ok(t.submerged);assert.ok(t.hp<100);
+  a.endDrive();ready(a);
+  assert.equal(a.player,1);
+  const hp=t.hp;advance(a,1.8);
+  assert.equal(t.swimming,true);assert.equal(t.submerged,false);
+  assert.ok(t.y<bed-24);assert.equal(t.hp,hp);
+});
+test('squad tank tracks only change the terrain when Dig is enabled',()=>{
+  const a=map(),t=a.activeUnit;
+  a.ground.fill(0);
+  for(let col=0;col<N;col++)for(let row=col<75?80:68;row<M;row++)a.ground[row*N+col]=1;
+  a.terrainRev++;t.x=280;t.y=312;
+  a.startDrive();a.steer(1);advance(a,1);
+  assert.equal(a.terrainRev,1);
+  assert.ok(a.toggleDig());advance(a,1);
+  assert.ok(a.terrainRev>1);
 });

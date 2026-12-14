@@ -350,7 +350,7 @@ function hud(){
   if(running){
     const next=arena.driveTime.toFixed(1)+'s';
     if($('driveTime').textContent!==next){$('driveTime').textContent=next;$('driveGauge').value=arena.driveTime;}
-    const tip=t.submerged?'Submerged! Get back to air.':t.kind==='tank'?'Hold a direction to drive. Fire once or end turn.':t.swimming?'Swimming. Steer left or right to reach shore.':arena.digMode?'Dig mode: move to cut a trench or tunnel. Down deepens it.':t.digging?'Digging… keep holding to tunnel.':'Up to hop. E toggles Dig mode.';
+    const tip=t.submerged?'Submerged! Get back to air.':t.kind==='tank'?(arena.digMode?'Dig mode: hold a direction to scrape terrain.':'Hold a direction to drive. E toggles track digging.'):t.swimming?'Swimming. Steer left or right to reach shore.':arena.digMode?'Dig mode: move to cut a trench or tunnel. Down deepens it.':'Up to hop. E toggles Dig mode.';
     if($('tip').textContent!==tip)$('tip').textContent=tip;
   }
   const canHop=running&&t.kind==='infantry',hopDisabled=!canHop||!arena.canHop();
@@ -380,7 +380,7 @@ function hud(){
   $('wind').ariaLabel=w?'Wind '+Math.abs(w)+' of 7, blowing '+(w<0?'left':'right'):'Wind calm';
   $('controls').disabled=!running;$('controls').hidden=!running;
   $('drive').hidden=!ready;
-  $('hop').hidden=!canHop;$('digMode').hidden=!canHop;$('drivePanel').classList.toggle('with-hop',canHop);
+  $('hop').hidden=!canHop;$('digMode').hidden=!running;$('drivePanel').classList.toggle('with-hop',canHop);$('drivePanel').classList.toggle('with-dig',running&&!canHop);
   $('drivePanel').hidden=!running;$('drive').closest('.drivebar').hidden=!running&&!ready;
   clearSteering();
   const name='P'+(t.i+1)+' · '+(t.kind==='tank'?'Tank ':'Infantry ')+(t.kind==='tank'?t.slot+1:t.slot-1);
@@ -472,9 +472,9 @@ $('sound').addEventListener('click',async()=>{
   if(sound){try{audio??=new Audio();await audio.resume();beep(480,.13,.045);}catch{sound=false;$('sound').ariaPressed='false';$('sound').textContent='Sound off';}}
 });
 document.addEventListener('keydown',e=>{
-  if(arena.phase==='drive'&&arena.activeUnit.kind==='infantry'&&!e.target.closest('input,select')){
+  if(arena.phase==='drive'&&!e.target.closest('input,select')){
     if(e.code==='KeyE'){e.preventDefault();if(!e.repeat&&arena.toggleDig())hud();return;}
-    if(arena.digMode&&['ArrowDown','KeyS'].includes(e.code)){e.preventDefault();arena.setDigDown(true);return;}
+    if(arena.activeUnit.kind==='infantry'&&arena.digMode&&['ArrowDown','KeyS'].includes(e.code)){e.preventDefault();arena.setDigDown(true);return;}
   }
   if(arena.phase==='drive'&&arena.activeUnit.kind==='infantry'&&['ArrowUp','KeyW'].includes(e.code)&&!e.target.closest('input,select')){
     e.preventDefault();if(!e.repeat&&arena.hop())hud();return;

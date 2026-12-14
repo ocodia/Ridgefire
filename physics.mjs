@@ -12,7 +12,7 @@ export function tankTrackPose(t,surface){
   let seat=Infinity;
   const points=trackSole.map(([u,v])=>{
     const x=t.x+u*c-v*s,dy=u*s+v*c;
-    const raw=t.air?Infinity:surface(x,Math.min(restY+dy-12,t.y-18));
+    const raw=t.air||t.swimming?Infinity:surface(x,Math.min(restY+dy-12,t.y-18));
     const floor=raw-dy>=t.y-13&&raw-dy<=t.y+22?raw:Infinity;
     if(Number.isFinite(floor))seat=Math.min(seat,floor-dy-.7);
     return {x,dy,floor};
@@ -329,7 +329,7 @@ export class Arena{
   }
   startDrive(){
     if(this.phase!=='aim'||!this.activeUnit.hp)return false;
-    this.activeUnit.digging=false;this.digMode=false;this.digDown=false;this.digGrade=null;this.trenchClock=0;this.tunnel=null;
+    this.activeUnit.digging=false;this.digMode=false;this.digDown=false;this.digGrade=null;this.trenchClock=0;this.tunnel=null;this.tunnelDir=0;
     this.phase='drive'; this.driveTime=DRIVE_SECONDS; this.driveDir=0; this.driveVx=0; this.quiet=0; this.trackBite=0; this.trackDust=0;
     return true;
   }
@@ -337,37 +337,41 @@ export class Arena{
     if(this.phase==='drive')this.driveDir=Math.sign(dir);
   }
   toggleDig(){
-    if(this.phase!=='drive'||this.activeUnit.kind!=='infantry'||!this.activeUnit.hp)return false;
+    if(this.phase!=='drive'||!this.activeUnit.hp)return false;
     this.digMode=!this.digMode;
-    this.digGrade=null;this.trenchClock=0;this.tunnel=null;
+    this.digGrade=null;this.trenchClock=0;this.tunnel=null;this.tunnelDir=0;
     this.activeUnit.digging=false;
     return true;
   }
   setDigDown(held){this.digDown=held&&this.phase==='drive';}
-  infantryWaterline(t){
+  unitWaterline(t){
     const w=this.water,x=t.x;
     if(!w.count)return null;
-    let y=t.y+6;
-    const wet=py=>w.at(x,py)>.32;
-    if(!wet(y)){
-      y+=6;
-      if(!wet(y))return null;
+    const wet=y=>w.at(x,y)>.32;
+    let y=null;
+    // Check the body as well as the feet. Once a unit rests on the lake
+    // bed, a probe below its feet can be inside terrain rather than water.
+    for(const dy of [-5,-9,-13,-17,0,5,10,13]){
+      const at=t.y+dy;
+      if(wet(at)&&!this.solid(x,at)){y=at;break;}
     }
+    if(y===null)return null;
     while(y>0&&wet(y-3))y-=3;
     if(y<0||!wet(y+15)||this.surface(x,y+2)-y<(t.swimming?18:24))return null;
-    // Refine the wet/dry edge rather than moving in 3-pixel jumps.
     let above=y-3,below=y;
     for(let i=0;i<3;i++){const m=(above+below)*.5;if(wet(m))below=m;else above=m;}
     return below;
   }
-  floatInfantry(t,line,dt){
-    const depth=11+1.7*Math.sin(this.floatTime*3.8+t.id*.9);
-    const target=line+depth,dv=(target-t.y)*52-t.vy*12;
+  floatUnit(t,line,dt){
+    const inf=t.kind==='infantry';
+    const depth=(inf?11:6)+(inf?1.7:.8)*Math.sin(this.floatTime*3.8+t.id*.9);
+    const target=line+depth;
     if(!t.swimming&&t.vy>0)t.vy*=.24;
-    t.swimming=true;t.waterline=line;t.air=false;t.hopping=false;
-    t.vy=clamp(t.vy+dv*dt,-75,75);
-    const y=t.y+t.vy*dt;
-    if(t.vy<0&&[-3,0,3].some(dx=>this.solid(t.x+dx,y-20)))t.vy=0;
+    const dv=(target-t.y)*52-t.vy*12;
+    t.swimming=true;t.waterline=line;t.air=false;t.hopping=false;t.rideY=null;
+    t.vy=clamp(t.vy+dv*dt,inf?-75:-60,75);
+    const y=t.y+t.vy*dt,head=inf?20:13,span=inf?3:10;
+    if(t.vy<0&&[-span,0,span].some(dx=>this.solid(t.x+dx,y-head)))t.vy=0;
     else t.y=Math.min(y,this.surface(t.x,t.y+1)-t.foot);
     this.updateSubmersion(t,dt,false);
   }
@@ -397,6 +401,7 @@ export class Arena{
     }
     if(!t.hp){this.endDrive();this.driveVx=0;return;}
     if(t.kind==='infantry'){this.walk(t,dt);return;}
+    if(this.squads&&this.phase==='rollout'&&(t.swimming||t.submerged)){this.driveVx=0;return;}
     const dir=this.driveDir;
     let grade=0;
     if(t.air){
@@ -437,8 +442,12 @@ export class Arena{
     const dir=this.driveDir,wet=this.water.at(t.x,t.y-5)>.3;
     t.digging=false;
     if(!dir||t.air)this.tunnel=null;
+    if(dir!==this.tunnelDir||t.air)this.tunnelDir=0;
     if(this.digMode&&(dir||this.digDown)&&!t.air&&!t.swimming&&this.phase==='drive'){
-      if(this.cutTrench(t,dir,dt,wet))return;
+      if(dir&&this.solid(t.x+dir*5,t.y-17))this.tunnelDir=dir;
+      if(this.digDown||!this.tunnelDir){
+        if(this.cutTrench(t,dir,dt,wet))return;
+      }
     }else this.trenchClock=0;
     const w=this.water;
     const drift=t.swimming&&this.phase==='drive'?clamp(w.sample(w.u,t.x/w.scale,(H-(t.waterline+10))/w.scale,0)*w.scale*.38,-18,18):0;
@@ -459,7 +468,7 @@ export class Arena{
       while(step<=8&&(blocked(front,t.y-step)||blocked(t.x,t.y-step)))step+=2;
       if(step>8||t.air){
         this.driveVx=0;
-        if(dir===facing&&!t.air&&!t.swimming&&this.phase==='drive')this.digTunnel(t,front,dir,dt,wet);
+        if(this.digMode&&dir===facing&&!t.air&&!t.swimming&&this.phase==='drive'){this.tunnelDir=dir;this.digTunnel(t,front,dir,dt,wet);}
         return;
       }
       t.y-=step;
@@ -544,6 +553,7 @@ export class Arena{
         }
       }
     }
+    if(this.squads&&!this.digMode)return;
     // Tracks can scrape one exposed cell per bite. Never hollow out buried
     // terrain or remove the bottom boundary.
     if(this.trackBite<(straining?.13:.68))return;
@@ -842,11 +852,12 @@ export class Arena{
     let shifting=false;
     for(const t of this.tanks){
       if(t.hp<=0)continue;
-      if(t.kind==='infantry'){
-        const line=this.infantryWaterline(t);
-        if(line!==null){this.floatInfantry(t,line,dt);continue;}
-        t.swimming=false;
+      const piloting=t===this.activeUnit&&this.phase==='drive';
+      if(t.kind==='infantry'||this.squads&&!piloting){
+        const line=this.unitWaterline(t);
+        if(line!==null){this.floatUnit(t,line,dt);continue;}
       }
+      t.swimming=false;
       if(waiting){
         // Weather and water still run, but aiming time cannot move a parked
         // tank or cost it health. Resume physics on a committed action.
