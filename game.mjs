@@ -20,14 +20,28 @@ function paintWater(a){
       const fx=(x+.5)/2,fy=WATER_HEIGHT-(y+.5)/2;
       const amt=w.sampleFill(fx,fy);
       if(amt<.28){data[i+3]=0;continue;}
-      const rim=amt<.66||w.sampleFill(fx,fy+1)<.28;
-      data[i]=rim?131:39;data[i+1]=rim?218:132;data[i+2]=rim?211:148;
-      data[i+3]=rim?244:238;
+      const rim=w.sampleFill(fx,fy+.49)<.28;
+      const cover=Math.min(1,(amt-.28)*3.8+.17);
+      data[i]=rim?124:29;data[i+1]=rim?214:132;data[i+2]=rim?219:158;
+      data[i+3]=(rim?240:199)*cover;
     }
     wet.putImageData(pixels,0,0);wetRev=w.rev;
   }
   ctx.save();ctx.imageSmoothingEnabled=false;
   ctx.drawImage(liquid,0,H-WATER_HEIGHT*w.scale,W,WATER_HEIGHT*w.scale);
+  ctx.restore();
+}
+function paintSpray(a){
+  ctx.save();ctx.fillStyle='#a5eee9';
+  for(const p of a.water.droplets){
+    const dx=p.vx*.024,dy=p.vy*.024;
+    ctx.globalAlpha=Math.min(.96,p.life*4);
+    if(Math.abs(dx)+Math.abs(dy)>2.8&&!reduced.matches){
+      ctx.strokeStyle='#75ccde';ctx.lineWidth=p.size*.58;ctx.beginPath();
+      ctx.moveTo(Math.round(p.x),Math.round(p.y));ctx.lineTo(Math.round(p.x-dx),Math.round(p.y-dy));ctx.stroke();
+    }
+    ctx.fillRect(Math.round(p.x),Math.round(p.y),p.size,p.size);
+  }
   ctx.restore();
 }
 function paintAir(a){
@@ -127,7 +141,7 @@ function paint(now){
   ctx.drawImage(terrain,0,0);
   ctx.fillStyle='#447583';for(const b of arena.chunks)for(const [x,y] of b.cells)ctx.fillRect(x,y+b.dy,C,C);
   const a=arena, t=a.tanks[a.player];
-  paintAir(a);
+  paintAir(a);paintSpray(a);
   if(a.phase==='aim'){
     const s=a.launch(t);ctx.fillStyle=colours[a.player];
     for(let i=1;i<=6;i++){

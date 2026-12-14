@@ -59,3 +59,15 @@ test('wreck bursts once, remains visible, and delays the end of the game',()=>{
   ticks(a,7);assert.equal(a.phase,'over');assert.ok(a.wreck.every(p=>p.rest));
   assert.ok(a.wreck.some(p=>!p.gone&&p.y<H));
 });
+test('the reference player shot throws a wide, visibly airborne spray without changing the liquid mass',()=>{
+  const a=new Arena(42),w=a.water,volume=w.volume;
+  ticks(a,3);a.tanks[0].power=42;assert.ok(a.fire());
+  let peak=0,above=0;
+  for(let i=0;i<600;i++){
+    a.step(dt);peak=Math.max(peak,w.droplets.length);
+    for(const p of w.droplets)above=Math.max(above,w.seedAreas[0][2]-p.y);
+  }
+  assert.ok(peak>=30);assert.ok(above>=40);
+  assert.equal(w.droplets.length,0);assert.equal(w.volume,volume);assert.equal(a.phase,'aim');
+  a.blast(60,170,'he');assert.equal(w.droplets.length,0);
+});

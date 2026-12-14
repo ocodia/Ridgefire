@@ -139,7 +139,7 @@ export class Arena{
     }
     this.terrainRev++;
     this.water.terrainChanged();this.waterGroundRev=this.terrainRev;
-    this.water.burst(x,y,rad*1.8);
+    this.water.burst(x,y,rad*1.8,this.fx);
     this.flashes.push({x,y,rad,life:.36});
     for(const t of this.tanks){
       if(t.hp<=0)continue;

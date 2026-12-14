@@ -26,3 +26,5 @@ Two local players, as before. Pick **Drive** to spend your turn moving, or pick 
 Waterline uses Sloshbox's CPU PIC/FLIP solver and its liquid-only burst effect (vendored from ba22fa2; see sloshbox/REFERENCES.md and LICENSE-reference.txt). The adapter maps the destructible battlefield into the same liquid grid, including vertical walls and openings. It seeds only the lakes, not the entire scene. The smoke and air wake are still stylised effects. Canvas 2D is used to composite the water over the arcade scene; WebGPU is not required.
 
 No build step or runtime network dependency. From this checkout, run python3 -m http.server 8002 --bind 127.0.0.1, then open http://127.0.0.1:8002/. Add ?seed=42 to replay the same map. Run the tests with node --test tests/*.test.mjs.
+
+The Waterline water tuning uses stronger gravity and less damping than the reference tank at this game scale. The thinner leading edge is a rendering change. An impact close to the water surface also emits a separate pixel spray layer; these short-lived droplets are visual and do not change the water stored in the fluid solver. On seed 42, fire the default round at 54° and 42% to compare splashes.

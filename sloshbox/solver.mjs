@@ -144,7 +144,7 @@ export class Fluid {
   let start=performance.now();this.toGrid();this.oldU.set(this.u);this.oldV.set(this.v);
   for(let a=0;a<this.activeCount;a++){const k=this.active[a];if(!this.solid[k-1])this.v[k]-=this.gravity*dt;if(this.type[k+1]!==FLUID&&!this.solid[k+1])this.v[k+1]-=this.gravity*dt;}
   this.profile.transfer+=performance.now()-start;start=performance.now();this.project(dt);this.profile.pressure+=performance.now()-start;start=performance.now();
-  const drag=Math.exp(-DRAG_PER_SECOND*dt),flip=Math.pow(this.flip,dt/MAX_SUBSTEP),speedLimit=SPEED_LIMIT_MPS/METRES_PER_CELL;let maxVelocity2=0;
+  const drag=Math.exp(-(this.dragPerSecond??DRAG_PER_SECOND)*dt),flip=Math.pow(this.flip,dt/MAX_SUBSTEP),speedLimit=SPEED_LIMIT_MPS/METRES_PER_CELL;let maxVelocity2=0;
   for(let i=0;i<this.count;i++){
    const x=this.pos[2*i],y=this.pos[2*i+1];
    // Gather PIC and FLIP delta with one shared interpolation stencil.

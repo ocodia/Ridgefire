@@ -10,7 +10,8 @@ export class Water extends Fluid {
   constructor(n,m,c,ground){
     super('calm');
     Object.assign(this,{sceneW:n*c,sceneH:m*c,n,m,c,ground,scale:n*c/NX,clock:0,rev:0,idle:0,awake:false});
-    this.seedAreas=[];
+    this.seedAreas=[];this.droplets=[];
+    this.gravity*=1.32;this.dragPerSecond=.19;
     this.count=0;
     this.floor.fill(1);
     // Collision uses the actual 2-D mask, not the reference tank's floor height.
@@ -97,13 +98,55 @@ export class Water extends Fluid {
   }
   at(x,y){return this.sampleFill(x/this.scale,(this.sceneH-y)/this.scale);}
   get volume(){return this.mass;}
-  burst(x,y,r){
+  burst(x,y,r,random=Math.random){
     if(!this.count)return 0;
     const gx=x/this.scale,gy=(this.sceneH-y)/this.scale;
     const strength=100*clamp((r/(this.scale*28))**(1/.85),.40,1);
+    const surface=this.nearSurface(x,y,r);
     const moved=burst(this,gx,gy,strength);
-    if(moved){this.collide();this.rebuild();this.wake();}
+    if(moved){
+      this.collide();this.rebuild();this.wake();
+      if(surface.length)this.throwSpray(surface,x,r,moved,random);
+    }
     return moved;
+  }
+  nearSurface(x,y,r){
+    const points=[],reach=r*.76;
+    for(let dx=-reach;dx<=reach;dx+=this.scale*.65){
+      const px=x+dx;
+      if(px<0||px>=this.sceneW)continue;
+      const edge=Math.sqrt(reach*reach-dx*dx);
+      for(let py=y-edge;py<=y+edge;py+=this.scale*.42){
+        if(this.at(px,py)<.43||this.at(px,py-6)>.18||!this.open(px/this.scale,(this.sceneH-py+4)/this.scale,.1))continue;
+        points.push({x:px,y:py-4});break;
+      }
+    }
+    return points;
+  }
+  throwSpray(surface,x,r,moved,random){
+    // A small, separate visual spray layer. It does not add or remove liquid parcels.
+    const n=Math.min(88,20+Math.round(moved*.55));
+    for(let i=0;i<n&&this.droplets.length<240;i++){
+      const source=surface[Math.floor(random()*surface.length)],dx=source.x-x;
+      const spread=random(),out=Math.sign(dx||random()-.5),power=clamp(r/80,.52,1.38);
+      const life=.55+random()*.85;
+      this.droplets.push({x:source.x,y:source.y,vx:(out*(30+spread*114)+(random()-.5)*89)*power,
+        vy:-(67+random()*141)*(1-.34*spread)*power,life,max:life,size:random()<.73?2:3.4,age:0});
+    }
+  }
+  moveSpray(dt){
+    const gravity=325;
+    let n=0;
+    for(const p of this.droplets){
+      p.life-=dt;p.age+=dt;
+      if(p.life<=0)continue;
+      const x=p.x+p.vx*dt,y=p.y+p.vy*dt;
+      p.vy+=gravity*dt;p.vx*=1-.55*dt;
+      if(x<0||x>=this.sceneW||y>=this.sceneH||p.age>.08&&!this.open(x/this.scale,(this.sceneH-y)/this.scale,.04)||
+          p.age>.12&&p.vy>0&&this.at(x,y)>.45)continue;
+      p.x=x;p.y=y;this.droplets[n++]=p;
+    }
+    this.droplets.length=n;
   }
   track(x,y,vx){
     if(!vx||this.at(x,y)<.18)return;
@@ -111,6 +154,7 @@ export class Water extends Fluid {
     this.wake();
   }
   update(dt){
+    if(this.droplets.length)this.moveSpray(dt);
     if(!this.awake)return;
     this.clock+=dt;
     if(this.clock<STEP-1e-8)return;

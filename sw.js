@@ -1,8 +1,8 @@
-const key = 'ridgefire-waterline-v2';
 const root = new URL('./', self.location.href);
+const key = 'ridgefire-waterline-v3-' + root.pathname;
 const assets = ['./','./index.html','./style.css','./game.mjs','./physics.mjs','./water.mjs','./sloshbox/solver.mjs','./sloshbox/units.mjs','./sloshbox/burst.mjs','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png'].map(p => new URL(p,root).href);
 self.addEventListener('install', e => e.waitUntil(caches.open(key).then(cache => cache.addAll(assets))));
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('ridgefire-waterline-') && k !== key).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('ridgefire-waterline-') && k.endsWith('-' + root.pathname) && k !== key).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || !e.request.url.startsWith(root.href)) return;
   if (e.request.mode === 'navigate') {
