@@ -259,9 +259,6 @@ export class Arena{
     const vx=this.driveVx;
     if(!vx)return;
     const nx=clamp(t.x+vx*dt,-16,W+16), front=nx+Math.sign(vx)*12;
-    if(this.tanks.some(other=>other!==t&&other.hp>0&&Math.abs(nx-other.x)<(other.kind==='tank'?27:19)&&Math.abs(nx-other.x)<Math.abs(t.x-other.x)&&Math.abs(t.y-other.y)<14)){
-      this.driveVx=0;return;
-    }
     if(this.solid(front,t.y)||this.solid(front,t.y+5)){
       // The tracks can climb shallow steps, not crater walls or ceilings.
       const top=this.surface(front,t.y-10), lift=t.y+8-top;
@@ -288,9 +285,6 @@ export class Arena{
       while(step<=8&&(blocked(t.y-step)||this.solid(t.x,t.y-step-15)))step+=2;
       if(step>8||t.air){this.driveVx=0;return;}
       t.y-=step;
-    }
-    if(this.tanks.some(o=>o!==t&&o.hp>0&&!(o.i===t.i&&o.kind==='tank')&&Math.abs(x-o.x)<(o.kind==='tank'?19:8)&&Math.abs(x-o.x)<Math.abs(t.x-o.x)&&Math.abs(t.y-o.y)<13)){
-      this.driveVx=0;return;
     }
     t.roll=(t.roll??0)+x-t.x;t.x=x;
   }

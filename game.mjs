@@ -203,7 +203,9 @@ function paint(){
     else {ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.stroke();}
   }
   ctx.restore();
-  for(const p of a.tanks)(p.kind==='tank'?tank:infantry)(p,p===t&&(a.phase==='aim'||a.phase==='drive'));
+  // Keep the controlled unit visible when two units cross or share a spot.
+  for(const p of a.tanks)if(p!==t)(p.kind==='tank'?tank:infantry)(p,false);
+  (t.kind==='tank'?tank:infantry)(t,a.phase==='aim'||a.phase==='drive');
   for(const q of a.tracers){ctx.save();ctx.globalAlpha=q.life/.18;ctx.strokeStyle='#ffe0a3';ctx.lineWidth=1.35;ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(q.tx,q.ty);ctx.stroke();ctx.restore();}
   for(const p of a.wreck){
     if(p.gone)continue;
