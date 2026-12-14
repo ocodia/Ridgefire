@@ -1,5 +1,5 @@
 import {Water} from './water.mjs';
-export const W=960,H=512,C=4,N=W/C,M=H/C,G=218;
+export const W=1272,H=512,C=4,N=W/C,M=H/C,G=218;
 export const DRIVE_SECONDS=3;
 export const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
 export const types={
@@ -21,7 +21,7 @@ export class Arena{
 
     this.terrainRev=0;this.wind=this.nextWind();this.phase='aim';this.player=0;
     const r=this.rand, a=r()*6.28,b=r()*6.28,d=r()*6.28;
-    const spawns=[115+r()*120,725+r()*120];
+    const spawns=[193+r()*120,W-157-r()*120];
     for(let x=0;x<N;x++){
       const px=x*C;
       let y=305+53*Math.sin(px*.010+a)+23*Math.sin(px*.023+b)+12*Math.sin(px*.048+d);
@@ -34,8 +34,8 @@ export class Arena{
     if(water){
       const count=r()<.51?1:2;
       for(let k=0;k<count;k++){
-        const cx=count===1?480+(r()-.5)*100:370+k*220+(r()-.5)*28;
-        const half=(count===1?92:48)+r()*23, level=78+Math.floor(r()*10),depth=9+Math.floor(r()*13);
+        const cx=count===1?W/2+(r()-.5)*120:W/2-139+k*278+(r()-.5)*40;
+        const half=(count===1?108:55)+r()*25, level=78+Math.floor(r()*10),depth=9+Math.floor(r()*13);
         const left=Math.floor((cx-half)/C),right=Math.floor((cx+half)/C);
         for(let x=left-8;x<=right+8;x++){
           const old=this.surface(x*C)/C;

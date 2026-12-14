@@ -72,7 +72,7 @@ function drawBackdrop(){
   sky.fillStyle=g;sky.fillRect(0,0,W,H);
   for(let i=0;i<100;i++){sky.globalAlpha=.22+r()*.62;sky.fillStyle='#cdf5ed';sky.fillRect(r()*W,r()*260,i%9?1:2,i%9?1:2);}
   sky.globalAlpha=1;
-  sky.fillStyle='#eed49d';sky.globalAlpha=.78;sky.beginPath();sky.arc(769,99,23,0,Math.PI*2);sky.fill();sky.globalAlpha=1;
+  sky.fillStyle='#eed49d';sky.globalAlpha=.78;sky.beginPath();sky.arc(W*.8,99,23,0,Math.PI*2);sky.fill();sky.globalAlpha=1;
   for(let k=0;k<3;k++){
     sky.beginPath();sky.moveTo(0,H);
     for(let x=0;x<=W+12;x+=12){
@@ -264,6 +264,22 @@ window.addEventListener('blur',clearSteering);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearSteering();});
 document.addEventListener('keyup',e=>{if(directions[e.code])steering(e.code,0);});
 $('reset').addEventListener('click',()=>reset());
+const expand=$('fullscreen'), full=()=>!!(document.fullscreenElement||document.webkitFullscreenElement);
+const requestFull=document.documentElement.requestFullscreen??document.documentElement.webkitRequestFullscreen;
+const leaveFull=document.exitFullscreen??document.webkitExitFullscreen;
+const updateFull=()=>{
+  expand.textContent=full()?'Exit fullscreen':'Fullscreen';
+  expand.setAttribute('aria-pressed',String(full()));
+};
+if(requestFull&&leaveFull){
+  expand.hidden=false;
+  for(const event of ['fullscreenchange','webkitfullscreenchange'])document.addEventListener(event,updateFull);
+  expand.addEventListener('click',async()=>{
+    try{if(full())await leaveFull.call(document);else await requestFull.call(document.documentElement);}
+    catch{ $('tip').textContent='Use your browser’s fullscreen control.'; }
+    updateFull();
+  });
+}
 $('again').addEventListener('click',()=>{starter=1-starter;reset();$('angle').focus({preventScroll:true});});
 $('sound').addEventListener('click',async()=>{
   const Audio=window.AudioContext||window.webkitAudioContext;

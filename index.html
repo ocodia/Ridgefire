@@ -15,15 +15,13 @@
 </head>
 <body>
 <main>
-  <header><div><p class="kicker">WATERLINE · LOCAL TWO-PLAYER ARCADE</p><h1>RIDGE<span>FIRE</span></h1></div>
-  <div class="actions"><button id="sound" type="button" aria-pressed="false">Sound off</button><button id="reset" type="button">New map</button></div></header>
   <section class="machine" aria-label="Game">
     <div class="scoreboard">
       <div class="tank-score p1"><b>P1 <span id="wins1"></span></b><meter id="hp1" min="0" max="100" value="100" aria-label="Player 1 health"></meter><output id="num1">100</output></div>
       <div id="wind" aria-label="Wind">WIND —</div>
       <div class="tank-score p2"><b>P2 <span id="wins2"></span></b><meter id="hp2" min="0" max="100" value="100" aria-label="Player 2 health"></meter><output id="num2">100</output></div>
     </div>
-    <div class="display"><canvas id="field" width="960" height="512" role="img" aria-label="Side-on battlefield with two tanks on destructible terrain"></canvas>
+    <div class="display"><canvas id="field" width="1272" height="512" role="img" aria-label="Side-on battlefield with two tanks on destructible terrain"></canvas>
     <div id="result" hidden><p>ROUND OVER</p><strong id="winner"></strong><button id="again" type="button">Rematch</button></div></div>
     <div class="readout"><strong id="turn" aria-live="polite">Player 1</strong><span id="tip">Pick a shot or a drive.</span></div>
   </section>
@@ -44,8 +42,12 @@
         <button id="park" type="button">END TURN</button>
       </div>
     </div>
+    <div class="actions" aria-label="Display and game controls">
+      <button id="reset" type="button">New map</button>
+      <button id="sound" type="button" aria-pressed="false">Sound off</button>
+      <button id="fullscreen" type="button" aria-pressed="false" hidden>Fullscreen</button>
+    </div>
   </section>
-  <details><summary>How to play</summary><p>Take turns on the same device. Choose DRIVE to spend your turn moving instead of firing. Hold a direction (or use the arrow keys) for up to three seconds, or end the turn early. Steep drops can damage or destroy your tank. To shoot, set angle and power, check which way the wind is blowing, then fire. 0° points towards your opponent, 90° straight up. The dots show only the start of your shot. Use HE for a crater, Digger to undermine the ground, or Split to scatter three smaller blasts. Take out the other tank or drop it into the void. On a keyboard, use the sliders or press Space to fire when no control has focus.</p></details>
 </main>
 </body>
 </html>

@@ -28,3 +28,5 @@ Waterline uses Sloshbox's CPU PIC/FLIP solver and its liquid-only burst effect (
 No build step or runtime network dependency. From this checkout, run python3 -m http.server 8002 --bind 127.0.0.1, then open http://127.0.0.1:8002/. Add ?seed=42 to replay the same map. Run the tests with node --test tests/*.test.mjs.
 
 The Waterline water tuning uses stronger gravity and less damping than the reference tank at this game scale. The thinner leading edge is a rendering change. An impact close to the water surface also emits a separate pixel spray layer; these short-lived droplets are visual and do not change the water stored in the fluid solver. On seed 42, fire the default round at 54° and 42% to compare splashes.
+
+The fullscreen layout only shows the game and its controls. Click Fullscreen to hide supported browser chrome, or use the browser's own fullscreen command when embedded. The battlefield is 1272 × 512 (32.5% wider than 960 × 512); the liquid grid is extended sideways at the same cell size.

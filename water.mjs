@@ -12,6 +12,8 @@ export class Water extends Fluid {
     Object.assign(this,{sceneW:n*c,sceneH:m*c,n,m,c,ground,scale:n*c/NX,clock:0,rev:0,idle:0,awake:false});
     this.seedAreas=[];this.droplets=[];
     this.gravity*=1.32;this.dragPerSecond=.19;
+    // Falling terrain can seal a completely full pocket; regularise its pressure.
+    this.pressureCompliance=.006;
     this.count=0;
     this.floor.fill(1);
     // Collision uses the actual 2-D mask, not the reference tank's floor height.

@@ -71,3 +71,8 @@ test('the reference player shot throws a wide, visibly airborne spray without ch
   assert.equal(w.droplets.length,0);assert.equal(w.volume,volume);assert.equal(a.phase,'aim');
   a.blast(60,170,'he');assert.equal(w.droplets.length,0);
 });
+test('the widescreen battlefield adds horizontal cells without stretching the liquid grid',()=>{
+  const a=new Arena(42), w=a.water;
+  assert.equal(N*C,1272);assert.equal(H,512);assert.equal(w.scale,6);
+  assert.ok(a.tanks[1].x-a.tanks[0].x>700);
+});

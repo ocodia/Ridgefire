@@ -1,8 +1,8 @@
-// The full computational width, including its one-cell boundary, is 4 metres.
-export const TANK_WIDTH_METRES=4;
+// Keep the original Sloshbox cell size; extend the grid sideways for Waterline.
+export const METRES_PER_CELL=.025;
 export const EARTH_GRAVITY=9.81;
-export const GRID_WIDTH=160,GRID_HEIGHT=94;
-export const METRES_PER_CELL=TANK_WIDTH_METRES/GRID_WIDTH;
+export const GRID_WIDTH=212,GRID_HEIGHT=94;
+export const TANK_WIDTH_METRES=GRID_WIDTH*METRES_PER_CELL;
 export const GRAVITY_CELLS=EARTH_GRAVITY/METRES_PER_CELL;
 export const PHYSICAL_STEP=1/60;
 export const MAX_SUBSTEP=1/120;

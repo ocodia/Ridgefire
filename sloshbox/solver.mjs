@@ -15,7 +15,7 @@ export class Fluid {
   for(const name of ['u','v','oldU','oldV','wu','wv','density'])this[name]=new Float32Array(CELLS);
   for(const name of ['pressure','rhs','residual','direction','product','z','ic'])this[name]=new Float64Array(CELLS);
   for(const name of ['active','nl','nr','nb','nt','head'])this[name]=new Int32Array(CELLS);
-  this.type=new Uint8Array(CELLS);this.solid=new Uint8Array(CELLS);this.diag=new Uint8Array(CELLS);this.floor=new Int32Array(NX);
+  this.type=new Uint8Array(CELLS);this.solid=new Uint8Array(CELLS);this.diag=new Float64Array(CELLS);this.floor=new Int32Array(NX);
   for(let x=0;x<NX;x++){
    this.floor[x]=preset==='wave'?1+Math.floor(Math.max(0,x-75*SCALE)*.5):1;
    for(let y=0;y<NY;y++)this.solid[x*NY+y]=(x===0||x===NX-1||y<this.floor[x]||y===NY-1)?1:0;
@@ -88,7 +88,7 @@ export class Fluid {
   for(let k=0;k<CELLS;k++)if(type[k]!==FLUID)p[k]=0;
   for(let a=0;a<activeCount;a++){
    const k=active[a],l=k-NY,rr=k+NY,b=k-1,t=k+1;
-   diag[k]=4-solid[l]-solid[rr]-solid[b]-solid[t];
+   diag[k]=4-solid[l]-solid[rr]-solid[b]-solid[t]+(this.pressureCompliance??0);
    nl[k]=type[l]===FLUID?l:0;nr[k]=type[rr]===FLUID?rr:0;nb[k]=type[b]===FLUID?b:0;nt[k]=type[t]===FLUID?t:0;
    const div=u[rr]-u[k]+v[t]-v[k];
    // Weak, bounded interior compression correction; never a global volume rescale.
