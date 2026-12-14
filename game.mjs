@@ -191,21 +191,21 @@ function tank(t,active){
   const rig=tankTrackPose(t,(x,from)=>arena.surface(x,from)),bodyY=rig.y;
   paintTrack(t,rig,colour);
   ctx.save();ctx.translate(t.x,bodyY);
-  ctx.save();ctx.rotate(t.tilt);
+  ctx.save();ctx.rotate(t.tilt);ctx.scale(t.facing,1);
   ctx.fillStyle='#172e3d';ctx.strokeStyle=colour;ctx.lineWidth=1.45;ctx.lineJoin='round';
   ctx.beginPath();
   ctx.moveTo(-12,-2);ctx.lineTo(-10,-6);ctx.lineTo(-6,-6);ctx.lineTo(-4,-11.5);
   ctx.lineTo(5,-11.5);ctx.lineTo(8,-6);ctx.lineTo(12,-5);ctx.lineTo(12,-2);
   ctx.closePath();ctx.fill();ctx.stroke();
   ctx.restore();
-  if(t.hp){ctx.beginPath();ctx.moveTo(0,-8);ctx.lineTo(Math.cos(a)*20*(t.i?-1:1),-8-Math.sin(a)*20);
+  if(t.hp){ctx.beginPath();ctx.moveTo(0,-8);ctx.lineTo(Math.cos(a)*20*t.facing,-8-Math.sin(a)*20);
   ctx.strokeStyle=colour;ctx.lineWidth=active?3.6:2.7;ctx.stroke();}
   ctx.restore();
   if(t.hp){ctx.fillStyle=colour;ctx.font='bold 17px monospace';ctx.textAlign='center';ctx.fillText((active?'▼ ':'')+unitLabel(t)+(t.submerged?(arena.player===t.i&&(arena.phase==='drive'||arena.phase==='rollout')?' · AIR!':' · UNDER') : ''),t.x,bodyY-36);}
 }
 function infantry(t,active){
   if(t.broken||t.y>=H+16)return;
-  const colour=colours[t.i],facing=t.digging?t.digDir:t.i?-1:1,step=Math.sin((t.roll??0)*.42)*3;
+  const colour=colours[t.i],facing=t.facing,step=t.hopping?facing*2.4:Math.sin((t.roll??0)*.42)*3;
   ctx.save();ctx.translate(Math.round(t.x),Math.round(t.y));
   ctx.strokeStyle=colour;ctx.fillStyle='#122a37';ctx.lineWidth=1.7;ctx.lineCap='round';
   ctx.beginPath();ctx.roundRect(-3.5,-13,7,9,2);ctx.fill();ctx.stroke();
@@ -345,9 +345,11 @@ function hud(){
   if(running){
     const next=arena.driveTime.toFixed(1)+'s';
     if($('driveTime').textContent!==next){$('driveTime').textContent=next;$('driveGauge').value=arena.driveTime;}
-    const tip=t.submerged?'Submerged! Get back to air.':t.kind==='tank'?'Hold a direction to drive. Fire once or end turn.':t.digging?'Digging… keep holding to tunnel.':'Hold into steep soil to dig. Fire once or end turn.';
+    const tip=t.submerged?'Submerged! Get back to air.':t.kind==='tank'?'Hold a direction to drive. Fire once or end turn.':t.digging?'Digging… keep holding to tunnel.':'Up or W to hop. Hold into steep soil to dig.';
     if($('tip').textContent!==tip)$('tip').textContent=tip;
   }
+  const canHop=running&&t.kind==='infantry',hopDisabled=!canHop||!arena.canHop();
+  if($('hop').disabled!==hopDisabled)$('hop').disabled=hopDisabled;
   const ready=arena.phase==='aim';
   for(const u of arena.tanks){
     const node=document.querySelector('[data-unit="'+u.id+'"]'),hp=u.hp/(u.kind==='tank'?100:60);
@@ -372,6 +374,7 @@ function hud(){
   $('wind').ariaLabel=w?'Wind '+Math.abs(w)+' of 7, blowing '+(w<0?'left':'right'):'Wind calm';
   $('controls').disabled=!running;$('controls').hidden=!running;
   $('drive').hidden=!ready;
+  $('hop').hidden=!canHop;$('drivePanel').classList.toggle('with-hop',canHop);
   $('drivePanel').hidden=!running;$('drive').closest('.drivebar').hidden=!running&&!ready;
   clearSteering();
   const name='P'+(t.i+1)+' · '+(t.kind==='tank'?'Tank ':'Infantry ')+(t.kind==='tank'?t.slot+1:t.slot-1);
@@ -415,6 +418,7 @@ function steering(key,dir){
   applySteering();
 }
 $('drive').addEventListener('click',()=>{if(arena.startDrive())hud();});
+$('hop').addEventListener('click',()=>{if(arena.hop())hud();});
 $('park').addEventListener('click',()=>{if(arena.endDrive())hud();});
 for(const [id,d] of [['driveLeft',-1],['driveRight',1]]){
   const b=$(id), key=e=>'pointer-'+e.pointerId;
@@ -461,6 +465,9 @@ $('sound').addEventListener('click',async()=>{
   if(sound){try{audio??=new Audio();await audio.resume();beep(480,.13,.045);}catch{sound=false;$('sound').ariaPressed='false';$('sound').textContent='Sound off';}}
 });
 document.addEventListener('keydown',e=>{
+  if(arena.phase==='drive'&&arena.activeUnit.kind==='infantry'&&['ArrowUp','KeyW'].includes(e.code)&&!e.target.closest('input,select')){
+    e.preventDefault();if(!e.repeat&&arena.hop())hud();return;
+  }
   if(arena.phase==='drive'&&directions[e.code]&&!e.target.closest('input,select')){
     e.preventDefault();if(!e.repeat)steering(e.code,directions[e.code]);return;
   }

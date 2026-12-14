@@ -94,7 +94,7 @@ export class Arena{
     this.tanks=starts.flatMap((xs,i)=>xs.map((x,slot)=>{
       const kind=!squads||slot<2?'tank':'infantry',foot=kind==='tank'?8:2;
       return {x,y:this.surface(x)-foot,vy:0,hp:kind==='tank'?100:60,
-        i,slot,id:i*5+slot,kind,foot,wet:false,submerged:false,drown:0,bubbleClock:0,tread:0,rideY:null,
+        i,slot,id:i*5+slot,kind,foot,facing:i?-1:1,wet:false,submerged:false,drown:0,bubbleClock:0,tread:0,rideY:null,
         angle:kind==='tank'?54:32,power:kind==='tank'?68:56,shell:kind==='tank'?'he':'rifle',
         ammo:loadouts[i],air:false,tilt:0};
     }));
@@ -238,14 +238,14 @@ export class Arena{
     return n;
   }
   launch(t,angle=t.angle,power=t.power){
-    const a=angle*Math.PI/180, dir=t.i?-1:1, vx=Math.cos(a)*dir,vy=-Math.sin(a);
+    const a=angle*Math.PI/180, dir=t.facing, vx=Math.cos(a)*dir,vy=-Math.sin(a);
     const inf=t.kind==='infantry',offset=inf?10:21;
     const speed=t.shell==='grenade'?45+power*3.35:t.shell==='rocket'?175+power*4.4:65+power*5.05;
     return {x:t.x+vx*offset,y:t.y-8+vy*offset,vx:vx*speed,vy:vy*speed,type:t.shell,age:0,owner:t.id};
 
   }
   rifleRound(t,spread=0,i=0){
-    const angle=t.angle*Math.PI/180+spread,dir=t.i?-1:1,speed=760+(i%3)*35;
+    const angle=t.angle*Math.PI/180+spread,dir=t.facing,speed=760+(i%3)*35;
     return {x:t.x,y:t.y-8,vx:Math.cos(angle)*dir*speed,
       vy:-Math.sin(angle)*speed,owner:t.id,age:0,delay:i*.049};
   }
@@ -336,6 +336,20 @@ export class Arena{
   steer(dir){
     if(this.phase==='drive')this.driveDir=Math.sign(dir);
   }
+  canHop(){
+    const t=this.activeUnit;
+    return this.phase==='drive'&&t.kind==='infantry'&&t.hp>0&&!t.air&&
+      this.water.at(t.x,t.y-6)<.3&&[-3,0,3].some(dx=>this.solid(t.x+dx,t.y+t.foot+1))&&
+      [-3,0,3].every(dx=>!this.solid(t.x+dx,t.y-23));
+  }
+  hop(){
+    if(!this.canHop())return false;
+    const t=this.activeUnit;
+    t.facing=this.driveDir||t.facing;
+    t.air=true;t.hopping=true;t.vy=-115;t.digging=false;this.tunnel=null;
+    this.driveVx=t.facing*110;
+    return true;
+  }
   endDrive(){
     if(this.phase!=='drive')return false;
     this.activeUnit.digging=false;this.tunnel=null;
@@ -381,14 +395,16 @@ export class Arena{
     if(dir&&!t.air)this.grindTrack(t,dir,dir*grade<-10,dt);
     t.roll=(t.roll??0)+(nx-t.x);
     t.tread=((t.roll*.65)%6+6)%6;
+    if(nx!==t.x)t.facing=Math.sign(nx-t.x);
     t.x=nx;this.water.track(nx,t.y+3,vx);
   }
   walk(t,dt){
     const dir=this.driveDir,wet=this.water.at(t.x,t.y-5)>.3;
     t.digging=false;
     if(!dir||t.air)this.tunnel=null;
-    const target=dir*(wet?56:104)*(t.air?.63:1);
-    this.driveVx+=clamp(target-this.driveVx,-620*dt,620*dt);
+    const target=t.hopping?(dir?dir*110:this.driveVx):dir*(wet?56:104)*(t.air?.63:1);
+    const accel=(t.hopping?360:620)*dt;
+    this.driveVx+=clamp(target-this.driveVx,-accel,accel);
     if(Math.abs(this.driveVx)<.01){this.driveVx=0;return;}
     const x=clamp(t.x+this.driveVx*dt,-8,W+8),facing=Math.sign(this.driveVx),front=x+facing*4;
     const blocked=(px,y)=>{
@@ -409,6 +425,7 @@ export class Arena{
       t.y-=step;
     }
     this.tunnel=null;
+    if(x!==t.x)t.facing=Math.sign(x-t.x);
     t.roll=(t.roll??0)+x-t.x;t.x=x;
   }
   digTunnel(t,front,dir,dt,wet){
@@ -422,7 +439,7 @@ export class Arena{
       if(mat&&mat!==1&&mat!==5){this.tunnel=null;return;}
     }
     const job=this.tunnel?.col===col&&this.tunnel.dir===dir?this.tunnel:{col,dir,time:0};
-    this.tunnel=job;t.digging=true;t.digDir=dir;
+    this.tunnel=job;t.digging=true;t.facing=dir;
     t.digSwing=(t.digSwing??0)+dt*20;
     job.time+=dt;
     if(job.time<(wet?.23:.14))return;
@@ -766,13 +783,16 @@ export class Arena{
       const wet=this.water.at(t.x,t.y+4)>.3;
       t.vy+=G*(wet?.54:1.43)*dt;
       if(wet)t.vy*=Math.exp(-3.5*dt);
-      const y=t.y+t.vy*dt;
+      let y=t.y+t.vy*dt;
+      if(inf&&t.hopping&&t.vy<0&&[-3,0,3].some(dx=>this.solid(t.x+dx,y-20))){
+        t.vy=0;y=t.y;
+      }
       // Follow small dips under the tracks instead of entering free fall
       // on each cell edge. A real drop still breaks contact.
       const tracksDown=driving&&!t.air&&Number.isFinite(mid)&&land-t.y<=12;
-      if(y>=land||tracksDown){
+      if(((!t.hopping||t.vy>=0)&&y>=land)||tracksDown){
         if(t.air&&t.vy>123)t.hp=Math.max(0,t.hp-Math.round((t.vy-105)*.19));
-        t.air=false;t.vy=0;t.y=tracksDown?Math.min(land,t.y+142*dt):land;
+        t.air=false;t.hopping=false;t.vy=0;t.y=tracksDown?Math.min(land,t.y+142*dt):land;
         if(Number.isFinite(l)&&Number.isFinite(r)){
           const lean=clamp(Math.atan2(r-l,span*2),-.61,.61);
           t.tilt+=(lean-t.tilt)*(1-Math.exp(-(driving?12:28)*dt));

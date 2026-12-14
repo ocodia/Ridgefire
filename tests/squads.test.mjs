@@ -246,3 +246,49 @@ test('infantry climb walkable steps without digging and cannot dig through mason
   const [b,u]=digBank(1,2);b.steer(1);advance(b,1.2);
   assert.ok(u.x<600);assert.equal(u.digging,false);assert.equal(b.terrainRev,1);
 });
+
+test('moving left or right changes the heading and the matching shot direction',()=>{
+  for(const slot of [0,2]){
+    const a=map(),u=a.team(0)[slot];
+    a.selectUnit(u.id);
+    a.ground.fill(0);a.ground.fill(1,80*N);a.terrainRev++;
+    u.x=340;u.y=320-u.foot;u.angle=12;
+    a.startDrive();a.steer(-1);advance(a,.3);
+    const left=u.kind==='tank'?a.launch(u):a.rifleRound(u);
+    assert.equal(u.facing,-1);assert.ok(left.vx<0);
+    a.steer(1);advance(a,.55);
+    const right=u.kind==='tank'?a.launch(u):a.rifleRound(u);
+    assert.equal(u.facing,1);assert.ok(right.vx>0);
+  }
+});
+test('infantry can hop across a small gap in either direction but cannot hop again in midair',()=>{
+  for(const dir of [-1,1]){
+    const a=new Arena(42,{squads:true,water:false});
+    a.ground.fill(0);a.ground.fill(1,80*N);
+    for(let row=80;row<100;row++)a.ground.fill(0,row*N+150,row*N+160);
+    a.terrainRev++;
+    a.selectUnit(2);
+    const u=a.activeUnit;
+    u.x=dir>0?589:651;u.y=318;
+    assert.equal(a.hop(),false);a.startDrive();
+    a.steer(dir);assert.ok(a.hop());a.steer(0);assert.equal(a.hop(),false);
+    advance(a,.3);assert.ok(u.y<302);assert.ok(u.air);assert.equal(u.facing,dir);
+    advance(a,.65);assert.ok(dir>0?u.x>644:u.x<596);
+    assert.equal(u.y,318);assert.equal(u.air,false);assert.equal(u.hp,60);
+    assert.ok(a.canHop());
+  }
+});
+test('hop is unavailable to tanks and stops on a low ceiling',()=>{
+  const tank=map();tank.startDrive();assert.equal(tank.hop(),false);
+  const a=new Arena(42,{squads:true,water:false});
+  a.ground.fill(0);a.ground.fill(1,80*N);a.terrainRev++;
+  a.selectUnit(2);const u=a.activeUnit;
+  u.x=600;u.y=318;
+  a.ground.fill(2,72*N+145,72*N+195);
+  a.startDrive();assert.ok(a.hop());advance(a,.32);
+  assert.ok(u.y>=312,'head stays below the underside');
+  advance(a,.6);
+  assert.equal(u.air,false);
+  a.ground.fill(2,73*N+145,73*N+195);
+  assert.equal(a.hop(),false);
+});
