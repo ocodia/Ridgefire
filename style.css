@@ -130,3 +130,9 @@ fieldset[hidden],.drivebar[hidden]{display:none}
 }
 
 fieldset[hidden]{display:none!important}
+
+#digSlope{display:grid;gap:3px}
+#digSlope[hidden]{display:none}
+#digSlope button{padding:0;min-height:22px;line-height:1;border-radius:5px;color:var(--active)}
+#digSlope button.is-held{color:#09151d;background:var(--active)}
+.drive-panel.tank-controls{grid-template-columns:minmax(34px,1fr) minmax(36px,1fr) minmax(34px,1fr) 39px 48px 65px}

@@ -335,26 +335,24 @@ test('Dig mode cuts a trench on flat ground and can deepen it without walking',(
   a.endDrive();assert.equal(a.digMode,false);
 });
 
-test('squad tanks on the lake bed float up after ending the turn, not during it',()=>{
+test('squad tanks stay on the lake bed and stop taking water damage after handoff',()=>{
   const a=new Arena(42,{squads:true}), [[lo,hi]]=a.water.seedAreas;
   const t=a.activeUnit;t.x=(lo+hi)/2-44;t.y=a.surface(t.x,390)-t.foot;
-  const bed=t.y;
   assert.ok(a.startDrive());advance(a,.5);
   assert.equal(t.swimming,false);assert.ok(t.submerged);assert.ok(t.hp<100);
   a.endDrive();ready(a);
   assert.equal(a.player,1);
-  const hp=t.hp;advance(a,1.8);
-  assert.equal(t.swimming,true);assert.equal(t.submerged,false);
-  assert.ok(t.y<bed-24);assert.equal(t.hp,hp);
+  const hp=t.hp,bed=t.y;advance(a,1.8);
+  assert.equal(t.swimming,false);assert.equal(t.submerged,true);
+  assert.equal(t.y,bed);assert.equal(t.hp,hp);
 });
-test('squad tank tracks only change the terrain when Dig is enabled',()=>{
+test('squad tank tracks dig automatically with left and right movement',()=>{
   const a=map(),t=a.activeUnit;
   a.ground.fill(0);
   for(let col=0;col<N;col++)for(let row=col<75?80:68;row<M;row++)a.ground[row*N+col]=1;
   a.terrainRev++;t.x=280;t.y=312;
-  a.startDrive();a.steer(1);advance(a,1);
-  assert.equal(a.terrainRev,1);
-  assert.ok(a.toggleDig());advance(a,1);
+  a.startDrive();assert.equal(a.toggleDig(),false);a.setDigPitch(-1);
+  assert.equal(a.digUp,false);a.steer(1);advance(a,1);
   assert.ok(a.terrainRev>1);
 });
 
@@ -399,10 +397,28 @@ test('infantry and tanks can hop from the water surface onto a nearby bank',()=>
     for(let col=0;col<N;col++)for(let row=col<160?105:79;row<M;row++)a.ground[row*N+col]=1;
     a.water.pool(123,159,83);a.water.finish();
     a.selectUnit(slot);const t=a.activeUnit;t.x=598;t.y=343;
-    advance(a,.35);assert.ok(t.swimming);
+    if(slot===2){advance(a,.35);assert.ok(t.swimming);}
+    else assert.equal(t.swimming??false,false);
     a.startDrive();a.steer(1);assert.ok(a.hop());assert.equal(a.hop(),false);
     advance(a,.8);
     assert.ok(t.x>640,t.kind+' reached the bank: '+t.x);
     assert.ok(t.y<320);assert.equal(t.hp,slot===0?100:60);
+  }
+});
+
+test('infantry can tunnel down and back up at an angle in either direction',()=>{
+  for(const dir of [-1,1]){
+    const [a,t]=digBank(dir);a.steer(dir);advance(a,.6);
+    assert.ok(a.toggleDig());
+    const before=t.y,x=t.x;
+    a.setDigPitch(1);advance(a,1);
+    assert.ok(t.y>before+10,'tunnel goes down');
+    assert.ok(dir*(t.x-x)>24);
+    assert.equal(a.material(t.x,t.y-8),0);
+    const trough=t.y;
+    a.setDigPitch(-1);advance(a,.8);
+    assert.ok(t.y<trough-7,'tunnel angles back upwards');
+    assert.equal(a.material(t.x,t.y-8),0);
+    assert.equal(a.material(t.x,t.y+t.foot),1);
   }
 });

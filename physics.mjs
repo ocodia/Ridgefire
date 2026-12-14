@@ -286,7 +286,7 @@ export class Arena{
       this.burstQueue=fan.map((spread,i)=>this.rifleRound(t,spread,i));
       this.updateRifle(0);
     }else this.shots.push(shot);
-    t.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;
+    t.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;this.digUp=false;
     this.driveDir=this.driveVx=0;this.phase='shot';this.quiet=0;return true;
   }
   updateRifle(dt){
@@ -331,7 +331,7 @@ export class Arena{
   startDrive(){
     if(this.phase!=='aim'||!this.activeUnit.hp)return false;
     this.buildMode=false;this.buildAngle=0;this.buildLength=96;
-    this.activeUnit.digging=false;this.digMode=false;this.digDown=false;this.digGrade=null;this.trenchClock=0;this.tunnel=null;this.tunnelDir=0;
+    this.activeUnit.digging=false;this.digMode=false;this.digDown=false;this.digUp=false;this.digGrade=null;this.trenchClock=0;this.tunnel=null;this.tunnelDir=0;
     this.phase='drive'; this.driveTime=DRIVE_SECONDS; this.driveDir=0; this.driveVx=0; this.quiet=0; this.trackBite=0; this.trackDust=0;
     return true;
   }
@@ -339,13 +339,18 @@ export class Arena{
     if(this.phase==='drive')this.driveDir=Math.sign(dir);
   }
   toggleDig(){
-    if(this.phase!=='drive'||!this.activeUnit.hp)return false;
+    if(this.phase!=='drive'||this.activeUnit.kind!=='infantry'||!this.activeUnit.hp)return false;
     this.digMode=!this.digMode;if(this.digMode)this.buildMode=false;
+    this.setDigPitch(0);this.diagClock=0;this.diagHeading='';
     this.digGrade=null;this.trenchClock=0;this.tunnel=null;this.tunnelDir=0;
     this.activeUnit.digging=false;
     return true;
   }
-  setDigDown(held){this.digDown=held&&this.phase==='drive';}
+  setDigPitch(pitch){
+    const digging=this.phase==='drive'&&this.digMode&&this.activeUnit.kind==='infantry';
+    this.digDown=digging&&pitch>0;this.digUp=digging&&pitch<0;
+  }
+  setDigDown(held){this.setDigPitch(held?1:0);}
   unitWaterline(t){
     const w=this.water,x=t.x;
     if(!w.count)return null;
@@ -365,14 +370,13 @@ export class Arena{
     return below;
   }
   floatUnit(t,line,dt){
-    const inf=t.kind==='infantry';
-    const depth=(inf?11:6)+(inf?1.7:.8)*Math.sin(this.floatTime*3.8+t.id*.9);
+    const depth=11+1.7*Math.sin(this.floatTime*3.8+t.id*.9);
     const target=line+depth;
     if(!t.swimming&&t.vy>0)t.vy*=.24;
     const dv=(target-t.y)*52-t.vy*12;
     t.swimming=true;t.waterline=line;t.air=false;t.hopping=false;t.waterHop=false;t.rideY=null;
-    t.vy=clamp(t.vy+dv*dt,inf?-75:-60,75);
-    const y=t.y+t.vy*dt,head=inf?20:13,span=inf?3:10;
+    t.vy=clamp(t.vy+dv*dt,-75,75);
+    const y=t.y+t.vy*dt,head=20,span=3;
     if(t.vy<0&&[-span,0,span].some(dx=>this.solid(t.x+dx,y-head)))t.vy=0;
     else t.y=Math.min(y,this.surface(t.x,t.y+1)-t.foot);
     this.updateSubmersion(t,dt,false);
@@ -405,7 +409,7 @@ export class Arena{
     if(this.phase!=='drive'||!this.activeUnit.hp)return false;
     this.buildMode=!this.buildMode;
     if(this.buildMode){
-      this.digMode=false;this.digDown=false;this.activeUnit.digging=false;this.tunnel=null;this.trenchClock=0;
+      this.digMode=false;this.digDown=false;this.digUp=false;this.activeUnit.digging=false;this.tunnel=null;this.trenchClock=0;
     }
     return true;
   }
@@ -446,7 +450,7 @@ export class Arena{
   }
   endDrive(){
     if(this.phase!=='drive')return false;
-    this.activeUnit.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;this.buildMode=false;
+    this.activeUnit.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;this.digUp=false;this.buildMode=false;
     this.phase='rollout'; this.driveDir=0; this.quiet=0; return true;
   }
   driveTank(t,dt){
@@ -495,10 +499,15 @@ export class Arena{
   }
   walk(t,dt){
     const dir=this.driveDir,wet=this.water.at(t.x,t.y-5)>.3;
-    t.digging=false;
+    t.digging=false;t.digPitch=0;
     if(!dir||t.air)this.tunnel=null;
     if(dir!==this.tunnelDir||t.air)this.tunnelDir=0;
-    if(this.digMode&&(dir||this.digDown)&&!t.air&&!t.swimming&&this.phase==='drive'){
+    const pitch=this.digUp?-1:this.digDown?1:0;
+    if(this.digMode&&dir&&pitch&&!t.air&&!t.swimming&&this.phase==='drive'){
+      if(this.cutDiagonal(t,dir,pitch,dt,wet))return;
+      this.diagClock=0;
+    }else{this.diagClock=0;this.diagHeading='';}
+    if(this.digMode&&(dir||this.digDown)&&!t.air&&!t.swimming&&this.phase==='drive'&&!(dir&&pitch)){
       if(dir&&this.solid(t.x+dir*5,t.y-17))this.tunnelDir=dir;
       if(this.digDown||!this.tunnelDir){
         if(this.cutTrench(t,dir,dt,wet))return;
@@ -523,7 +532,7 @@ export class Arena{
       while(step<=8&&(blocked(front,t.y-step)||blocked(t.x,t.y-step)))step+=2;
       if(step>8||t.air){
         if(!t.waterHop||t.vy>=0)this.driveVx=0;
-        if(this.digMode&&dir===facing&&!t.air&&!t.swimming&&this.phase==='drive'){this.tunnelDir=dir;this.digTunnel(t,front,dir,dt,wet);}
+        if(this.digMode&&!pitch&&dir===facing&&!t.air&&!t.swimming&&this.phase==='drive'){this.tunnelDir=dir;this.digTunnel(t,front,dir,dt,wet);}
         return;
       }
       t.y-=step;
@@ -531,6 +540,46 @@ export class Arena{
     this.tunnel=null;
     if(x!==t.x&&(!t.swimming||dir))t.facing=Math.sign(x-t.x);
     t.roll=(t.roll??0)+x-t.x;t.x=x;
+  }
+  cutDiagonal(t,dir,pitch,dt,wet){
+    const stride=C*2,x=t.x+dir*stride,oldFloor=Math.round((t.y+t.foot)/C)*C;
+    const grade=oldFloor+pitch*C;
+    const left=Math.floor((Math.min(t.x,x)-4)/C),right=Math.floor((Math.max(t.x,x)+4)/C);
+    if(left<1||right>=N-1||grade>=H-2*C||grade<24)return false;
+    // Leave a step of earth to stand on. Upward digging cannot lift a unit
+    // through air, and a downwards cut leaves the lower part of the bank intact.
+    const seat=Math.floor(x/C);
+    if(!this.ground[grade/C*N+seat])return false;
+    const cut=[];
+    for(let col=left;col<=right;col++){
+      const f=clamp(((col+.5)*C-t.x)*dir/stride,0,1);
+      const floor=oldFloor+pitch*C*(f>.5?1:0);
+      const top=Math.max(1,Math.floor((Math.min(floor,oldFloor,grade)-t.foot-21)/C));
+      const bottom=Math.min(M-3,Math.floor((floor-1)/C));
+      for(let row=top;row<=bottom;row++){
+        const i=row*N+col,mat=this.ground[i];
+        if(mat&&mat!==1&&mat!==5)return false;
+        if(mat)cut.push(i);
+      }
+    }
+    if(!cut.length)return false;
+    const heading=dir+':'+pitch;
+    if(this.diagHeading!==heading){this.diagHeading=heading;this.diagClock=0;}
+    this.driveVx=0;t.digging=true;t.facing=dir;t.digPitch=pitch;
+    t.digSwing=(t.digSwing??0)+dt*20;
+    this.diagClock+=dt;
+    if(this.diagClock<(wet?.30:.19))return true;
+    this.diagClock=0;this.digGrade=null;
+    for(const i of cut){
+      const mat=this.ground[i];this.ground[i]=0;this.surfaceWear.delete(i);
+      if(this.dust.length<430&&this.trackRandom()<.25){
+        this.grit(t.x+dir*4,t.y-9,-dir*40,-36);
+        this.dust.at(-1).material=mat;
+      }
+    }
+    t.x=x;t.y=grade-t.foot;t.vy=0;t.roll=(t.roll??0)+dir*stride;
+    this.terrainRev++;this.detach();
+    return true;
   }
   cutTrench(t,dir,dt,wet){
     const y=t.y,down=this.digDown;
@@ -608,7 +657,6 @@ export class Arena{
         }
       }
     }
-    if(this.squads&&!this.digMode)return;
     // Tracks can scrape one exposed cell per bite. Never hollow out buried
     // terrain or remove the bottom boundary.
     if(this.trackBite<(straining?.13:.68))return;
@@ -617,7 +665,7 @@ export class Arena{
     if(col<1||col>=N-1)return;
     for(let j=Math.max(1,start);j<=Math.min(M-3,start+(straining?4:2));j++){
       const i=j*N+col;
-      if(!this.ground[i]||(this.ground[i-N]&&(!straining||this.ground[i-dir])))continue;
+      if((this.ground[i]!==1&&this.ground[i]!==5)||(this.ground[i-N]&&(!straining||this.ground[i-dir])))continue;
       this.ground[i]=0;this.terrainRev++;
       if(straining&&this.ground[i+N]&&this.ground[i-N])this.detach();
       break;
@@ -907,8 +955,7 @@ export class Arena{
     let shifting=false;
     for(const t of this.tanks){
       if(t.hp<=0)continue;
-      const piloting=t===this.activeUnit&&this.phase==='drive';
-      if((t.kind==='infantry'||this.squads&&!piloting)&&(!t.hopping||t.vy>=0)){
+      if(t.kind==='infantry'&&(!t.hopping||t.vy>=0)){
         const line=this.unitWaterline(t);
         if(line!==null){this.floatUnit(t,line,dt);continue;}
       }

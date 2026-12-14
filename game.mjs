@@ -215,7 +215,7 @@ function infantry(t,active){
   const a=t.angle*Math.PI/180;
   ctx.strokeStyle=colour;ctx.lineWidth=t.shell==='rocket'?2.55:1.5;ctx.beginPath();
   if(t.digging){
-    const swing=reduced.matches?0:Math.sin(t.digSwing)*.6,side=facing;
+    const swing=(reduced.matches?0:Math.sin(t.digSwing)*.6)+(t.digPitch??0)*.48,side=facing;
     ctx.moveTo(1*side,-10);ctx.lineTo(8*side,-8+6*swing);ctx.stroke();
     ctx.fillStyle='#d7bc86';ctx.fillRect(side*9-1,-10+6*swing,3,4);
   }else{ctx.moveTo(0,-8);ctx.lineTo(Math.cos(a)*10*facing,-8-Math.sin(a)*10);ctx.stroke();}
@@ -366,13 +366,17 @@ function hud(){
   if(running){
     const next=arena.driveTime.toFixed(1)+'s';
     if($('driveTime').textContent!==next){$('driveTime').textContent=next;$('driveGauge').value=arena.driveTime;}
-    const tip=building?(currentBuildPlan().reason||'Set angle and length. Place uses your turn.'):t.submerged?'Submerged! Get back to air.':t.kind==='tank'?(arena.digMode?'Dig mode: hold a direction to scrape terrain.':'Hold a direction to drive. E toggles track digging.'):t.swimming?'Swimming. Steer left or right to reach shore.':arena.digMode?'Dig mode: move to cut a trench or tunnel. Down deepens it.':'Up to hop. E toggles Dig mode.';
+    const tip=building?(currentBuildPlan().reason||'Set angle and length. Place uses your turn.'):t.submerged?'Submerged! Get back to air.':t.kind==='tank'?'Hold left or right to drive and grind through soil.':t.swimming?'Swimming. Steer left or right to reach shore.':arena.digMode?'Dig mode: hold left or right, and add up or down to slope the tunnel.':'Up to hop. E toggles Dig mode.';
     if($('tip').textContent!==tip)$('tip').textContent=tip;
   }
   const hopDisabled=!running||!arena.canHop();
   const canPlace=building&&!currentBuildPlan().reason;
   if($('placeBuild').disabled===canPlace)$('placeBuild').disabled=!canPlace;
-  $('hop').hidden=!running;
+  const sloping=running&&t.kind==='infantry'&&arena.digMode;
+  $('hop').hidden=!running||sloping;
+  $('digSlope').hidden=!sloping;
+  $('digUp').classList.toggle('is-held',!!arena.digUp);
+  $('digDown').classList.toggle('is-held',!!arena.digDown);
   $('buildMode').ariaPressed=String(building);
   if($('hop').disabled!==hopDisabled)$('hop').disabled=hopDisabled;
   $('digMode').ariaPressed=String(!!arena.digMode);
@@ -399,7 +403,8 @@ function hud(){
   $('wind').textContent=w?'WIND '+(w<0?'←':'→')+' '+Math.abs(w):'WIND · CALM';
   $('wind').ariaLabel=w?'Wind '+Math.abs(w)+' of 7, blowing '+(w<0?'left':'right'):'Wind calm';
   $('drive').hidden=!ready;
-  $('digMode').hidden=!running;$('buildMode').hidden=!running;
+  $('digMode').hidden=!running||t.kind!=='infantry';$('buildMode').hidden=!running;
+  $('drivePanel').classList.toggle('tank-controls',t.kind==='tank');
   $('drivePanel').hidden=!running;$('drive').closest('.drivebar').hidden=!running&&!ready;
   clearSteering();
   const name='P'+(t.i+1)+' · '+(t.kind==='tank'?'Tank ':'Infantry ')+(t.kind==='tank'?t.slot+1:t.slot-1);
@@ -431,13 +436,17 @@ $('power').addEventListener('input',e=>{arena.activeUnit.power=Number(e.target.v
 $('shell').addEventListener('change',e=>{arena.activeUnit.shell=e.target.value;$('power').disabled=e.target.value==='rifle';});
 function fire(){const rifle=arena.activeUnit.shell==='rifle';if(arena.fire()){hud();if(rifle)beep(280,.046,.047,'square',81);else beep(178,.28,.06,'sawtooth',52);}}
 $('fire').addEventListener('click',fire);
-let held=new Map(),tapTimer;
+let held=new Map(),pitchHeld=new Map(),tapTimer;
 function applySteering(){
   const d=[...held.values()].at(-1)??0;
   arena.steer(d);
   $('driveLeft').classList.toggle('is-held',d<0);$('driveRight').classList.toggle('is-held',d>0);
 }
-function clearSteering(){held.clear();clearTimeout(tapTimer);arena.setDigDown(false);applySteering();}
+function pitch(key,value){
+  if(value)pitchHeld.set(key,value);else pitchHeld.delete(key);
+  arena.setDigPitch([...pitchHeld.values()].at(-1)??0);
+}
+function clearSteering(){held.clear();pitchHeld.clear();clearTimeout(tapTimer);arena.setDigPitch(0);applySteering();}
 function steering(key,dir){
   if(dir)held.set(key,dir);else held.delete(key);
   applySteering();
@@ -470,10 +479,20 @@ for(const [id,d] of [['driveLeft',-1],['driveRight',1]]){
     tapTimer=setTimeout(()=>steering('tap',0),180);
   });
 }
+const pitchKeys={ArrowUp:-1,KeyW:-1,ArrowDown:1,KeyS:1};
+for(const [id,d] of [['digUp',-1],['digDown',1]]){
+  const b=$(id),key=e=>'slope-'+e.pointerId;
+  b.addEventListener('pointerdown',e=>{
+    if(!arena.digMode||e.button!==0)return;
+    b.setPointerCapture(e.pointerId);pitch(key(e),d);
+  });
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])
+    b.addEventListener(type,e=>pitch(key(e),0));
+}
 const directions={ArrowLeft:-1,ArrowRight:1,KeyA:-1,KeyD:1};
 window.addEventListener('blur',clearSteering);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearSteering();});
-document.addEventListener('keyup',e=>{if(directions[e.code])steering(e.code,0);if(['ArrowDown','KeyS'].includes(e.code))arena.setDigDown(false);});
+document.addEventListener('keyup',e=>{if(directions[e.code])steering(e.code,0);if(pitchKeys[e.code])pitch(e.code,0);});
 $('reset').addEventListener('click',()=>reset());
 const expand=$('fullscreen'), full=()=>!!(document.fullscreenElement||document.webkitFullscreenElement);
 const requestFull=document.documentElement.requestFullscreen??document.documentElement.webkitRequestFullscreen;
@@ -502,7 +521,7 @@ document.addEventListener('keydown',e=>{
   if(arena.phase==='drive'&&!e.target.closest('input,select')){
     if(e.code==='KeyB'){e.preventDefault();if(!e.repeat)toggleBuild();return;}
     if(e.code==='KeyE'){e.preventDefault();if(!e.repeat&&arena.toggleDig())hud();return;}
-    if(arena.activeUnit.kind==='infantry'&&arena.digMode&&['ArrowDown','KeyS'].includes(e.code)){e.preventDefault();arena.setDigDown(true);return;}
+    if(arena.activeUnit.kind==='infantry'&&arena.digMode&&pitchKeys[e.code]){e.preventDefault();if(!e.repeat)pitch(e.code,pitchKeys[e.code]);return;}
   }
   if(arena.phase==='drive'&&['ArrowUp','KeyW'].includes(e.code)&&!e.target.closest('input,select')){
     e.preventDefault();if(!e.repeat&&arena.hop())hud();return;
