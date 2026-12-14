@@ -68,3 +68,28 @@ fieldset:disabled{opacity:.64}
 .drive-clock progress{display:block;accent-color:var(--active);width:100%;height:8px;margin-top:4px}
 #park{font-weight:bold;font-size:11px;white-space:nowrap}
 fieldset[hidden],.drivebar[hidden]{display:none}
+
+/* Five small health tiles per team, with the active unit outlined. */
+.squad{display:flex;gap:3px;flex:1;min-width:0}
+.p2 .squad{justify-content:flex-end}
+.unit-chip{position:relative;isolation:isolate;display:grid;place-content:center;min-width:18px;max-width:44px;flex:1;height:21px;border:1px solid #314758;border-radius:3px;color:inherit;font-size:clamp(8px,1.5vw,12px);font-weight:700;overflow:hidden}
+.unit-chip::before{content:"";position:absolute;z-index:-1;inset:0 auto 0 0;width:var(--hp,100%);background:currentColor;opacity:.19}
+.unit-chip.selected{border-color:currentColor}
+.unit-chip.wrecked{opacity:.32;text-decoration:line-through}
+.scoreboard{gap:5px}.tank-score{gap:4px}
+.controls:has(#drivePanel:not([hidden])) .drivebar{flex:0 1 325px}
+.controls:has(#drivePanel:not([hidden])) fieldset{display:grid}
+@media(max-width:950px){
+ .controls:has(#drivePanel:not([hidden])){flex-wrap:wrap}
+ .controls:has(#drivePanel:not([hidden])) fieldset{flex-basis:100%}
+ .controls:has(#drivePanel:not([hidden])) .drivebar{flex:1}
+}
+@media(max-width:440px){
+ .controls:has(#drivePanel:not([hidden])) .drivebar{flex-basis:100%}
+ .unit-chip{min-width:13px;height:18px}.squad{gap:2px}
+}
+
+@media(min-width:951px){
+ .controls:has(#drivePanel:not([hidden])) fieldset{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(120px,144px) minmax(62px,102px)}
+}
+.round-chip select{padding-inline-start:28px}

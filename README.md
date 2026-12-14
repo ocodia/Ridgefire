@@ -1,18 +1,18 @@
-# Ridgefire 2.0: Waterline
+# Ridgefire 3.0: Squads (playtest)
 
 A retro, two-player, pass-and-play arcade game. No build step, server-side code or runtime network dependencies.
 
 ## Play
 
-Set angle and power, choose a round and fire, or spend the turn driving. Hold the steering buttons, Left/Right or A/D for up to three seconds. End Turn stops driving early. Deep water slows the tracks, and steep drops can damage a tank. Digger and Split each have limited ammo. Rematches keep score and alternate the starting player.
+Two players share a device. Each has two tanks and three infantry. Press **Start Turn** to begin the active unit’s 30-second clock. Hold the arrows or A/D to move, aim, then fire once or choose **End Turn**. Each team cycles through surviving units. The last team standing wins.
 
-The widescreen arena has destructible ground, seeded lakes and passing showers. Fluid splashes, spills through broken banks and collects in craters. Rain adds liquid to the same simulation. Wind bends the arcade shots and carries their trails; high clouds respond more slowly, while low mist and impact vapour flow around the terrain. Damaged tanks shed chips, and the winner is shown once the wreckage has settled.
+- **Tanks:** HE, Digger and Split. Tracks grind into steep terrain. Tanks lose health while submerged during their driving turn.
+- **Infantry:** Grenade, bazooka and rifle. Grenades bounce and go off on a fuse, rockets open cover, and rifles stop at solid cover. Special ammo is shared by each team.
+- **Battlefield:** One playtest map, with a bridge and a two-storey building. Glass shatters, walls can be breached, and unsupported sections fall into solid rubble. Rain fills the lake and new pits. The game waits for the impact and any collapse before handing over.
 
 ## Run locally
 
-From the checkout, run `python3 -m http.server 8002 --bind 127.0.0.1` and visit `http://127.0.0.1:8002/?seed=42` for a repeatable map. Wait a few seconds for the first shower. With the default round, try 54° at 42% to hit the water, or 54° at 80% to see Player 2 shed chips. The Fullscreen button is available in supporting browsers.
-
-Run `node --test tests/*.test.mjs` (Node 20+). Bump the cache key in `sw.js` when changing cached assets.
+From the checkout, run `python3 -m http.server 8002 --bind 127.0.0.1` and visit `http://127.0.0.1:8002/?seed=42`. The terrain is fixed in this playtest; the seed changes the wind and weather. Run `node --test tests/*.test.mjs` (Node 20+). Bump the cache key in `sw.js` when changing cached assets.
 
 ## Hosting
 

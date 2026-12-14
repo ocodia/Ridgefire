@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Arena,W,H,C,N,M,seeded} from '../physics.mjs';
+import {Arena,W,H,C,N,M,DRIVE_SECONDS,DROWN_RATE,tankTrackPose,seeded} from '../physics.mjs';
 const dt=1/120;
 const advance=(a,s)=>{for(let i=0;i<s*120;i++)a.step(dt);};
 test('seeded generation is reproducible and keeps tanks apart and supported',()=>{
@@ -69,10 +69,13 @@ test('driving costs the whole turn, expires, and hands off without a shot',()=>{
   assert.equal(a.startDrive(),true);
   assert.equal(a.startDrive(),false);
   assert.equal(a.fire(),false);
-  a.steer(1);advance(a,2.5);
+  assert.equal(a.driveTime,30);
+  a.steer(1);advance(a,1.9);
   assert.equal(a.phase,'drive');
-  assert.ok(a.tanks[0].x>365);
-  advance(a,1.6);
+  assert.ok(a.tanks[0].x>340);
+  a.steer(0);advance(a,DRIVE_SECONDS-2);
+  assert.equal(a.phase,'drive');
+  advance(a,1.1);
   assert.equal(a.phase,'aim');assert.equal(a.player,1);assert.equal(a.shots.length,0);
   assert.equal(a.tanks[0].ammo.dig,2);
 });
@@ -93,7 +96,7 @@ test('a tank climbs a gradual slope but stops at a vertical face',()=>{
 });
 test('driving off a ledge causes a fall and damage before handing off',()=>{
   const a=driveArena(x=>x<235?232:448);
-  a.startDrive();a.steer(1);advance(a,4.4);
+  a.startDrive();a.steer(1);advance(a,4.4);a.endDrive();advance(a,1.2);
   assert.ok(a.tanks[0].y>420&&a.tanks[0].hp<100&&a.tanks[0].hp>0);
   assert.equal(a.player,1);
 });
@@ -101,4 +104,90 @@ test('driving into the void loses the round',()=>{
   const a=driveArena(x=>x>=235&&x<=635?Infinity:296);
   a.startDrive();a.steer(1);advance(a,5);
   assert.equal(a.tanks[0].hp,0);assert.equal(a.phase,'over');
+});
+
+test('straining tracks gradually remove exposed ground and throw grit',()=>{
+  const a=driveArena(x=>x>=227?256:296);
+  const mass=()=>a.ground.reduce((sum,b)=>sum+b,0);
+  const before=mass();
+  a.startDrive();a.steer(1);advance(a,.42);
+  const first=mass();
+  advance(a,1);
+  assert.ok(mass()<first&&mass()<before);
+  assert.ok(a.terrainRev>0&&a.dust.length>0);
+  a.steer(0);const atRest=mass();advance(a,1);assert.equal(mass(),atRest);
+});
+test('submersion bubbles and damage stop at air; staying under is fatal',()=>{
+  const a=driveArena(),t=a.tanks[0];
+  let surface=271;
+  a.water.at=(x,y)=>x<430&&y>=surface?1:0;
+  a.startDrive();advance(a,1);
+  assert.ok(t.submerged&&a.bubbles.length>0);
+  assert.equal(t.hp,100-DROWN_RATE);
+  surface=282;
+  const hp=t.hp;advance(a,1);
+  assert.ok(t.wet&&!t.submerged);assert.equal(t.hp,hp);
+  surface=271;advance(a,25);
+  assert.equal(t.hp,0);assert.ok(t.broken);advance(a,7);assert.equal(a.phase,'over');
+});
+test('settling completes before handover and a submerged tank does not die while the opponent waits',()=>{
+  const a=driveArena(),t=a.tanks[0];
+  t.hp=30;a.water.at=(x,y)=>x<430&&y>260?1:0;
+  a.startDrive();advance(a,1);assert.equal(t.hp,26);
+  t.y-=14;t.air=true;
+  a.endDrive();advance(a,.3);assert.equal(a.phase,'rollout');
+  advance(a,2);assert.equal(a.phase,'aim');assert.equal(a.player,1);
+  const parked=[t.x,t.y,t.hp];
+  advance(a,90);assert.deepEqual([t.x,t.y,t.hp],parked);
+  a.startDrive();advance(a,5);assert.equal(t.hp,parked[2]);
+  a.endDrive();advance(a,1.5);assert.equal(a.player,0);
+  a.startDrive();advance(a,2);assert.equal(t.hp,parked[2]-2*DROWN_RATE);
+});
+test('terrain or water changes cannot make a parked tank drift between actions',()=>{
+  const a=driveArena(),t=a.tanks[0],parked=[t.x,t.y,t.hp];
+  for(let y=73;y<M-4;y++)for(let x=40;x<52;x++)a.ground[y*N+x]=0;
+  a.terrainRev++;a.water.at=(x,y)=>x<430&&y>260?1:0;
+  advance(a,90);
+  assert.deepEqual([t.x,t.y,t.hp],parked);
+  assert.equal(a.phase,'aim');
+});
+
+test('heavy tracks grip shallow ruts instead of hopping on every cell',()=>{
+  const a=driveArena(x=>x<208?288:x<224?296:x<244?292:x<260?300:296);
+  const t=a.tanks[0];a.startDrive();a.steer(1);
+  let airborne=0,jerk=0,last=t.y;
+  for(let i=0;i<180;i++){
+    a.step(dt);
+    airborne+=Number(t.air);
+    jerk=Math.max(jerk,Math.abs(t.rideY-last));
+    last=t.rideY;
+  }
+  assert.ok(t.x>300);
+  assert.ok(airborne<5);
+  assert.ok(jerk<3);
+});
+
+test('each road wheel has limited travel and the belt touches both uphill and downhill terrain',()=>{
+  for(const sign of [-1,1]){
+    const a=driveArena(x=>300+sign*(x-180)*.65),t=a.tanks[0];
+    t.tilt=Math.atan(.65)*sign;t.y=285;t.rideY=282;
+    const surface=(x,from)=>a.surface(x,from);
+    const rig=tankTrackPose(t,surface);
+    assert.equal(rig.wheels.length,5);
+    const gaps=rig.lower.map(p=>a.surface(p.x)-p.y);
+    assert.ok(Math.min(...gaps)>=.6&&Math.min(...gaps)<1);
+    assert.ok(rig.wheels.some(p=>p.contact));
+    assert.ok(rig.y>t.rideY+6);
+    t.air=true;
+    const free=tankTrackPose(t,surface);
+    assert.equal(free.y,t.rideY);
+    assert.equal(free.lower.some(p=>p.contact),false);
+  }
+});
+test('road wheels follow a shallow rut but the belt bridges a cliff',()=>{
+  const a=driveArena(x=>x>=180&&x<188?300:x>=192?365:296),t=a.tanks[0];
+  const rig=tankTrackPose(t,(x,y)=>a.surface(x,y));
+  const inner=rig.wheels[2],left=rig.wheels[1];
+  assert.ok(inner.y>left.y+2);
+  assert.ok(rig.lower.every(p=>p.y<308));
 });

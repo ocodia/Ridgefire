@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b121b">
 <meta name="description" content="A pocket-sized, two-player artillery arcade game with collapsing terrain and reactive water.">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Ridgefire 2.0: Waterline</title>
+<title>Ridgefire 3.0: Squads</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
@@ -17,11 +17,11 @@
 <main>
   <section class="machine" aria-label="Game">
     <div class="scoreboard">
-      <div class="tank-score p1"><b>P1 <span id="wins1"></span></b><meter id="hp1" min="0" max="100" value="100" aria-label="Player 1 health"></meter><output id="num1">100</output></div>
+      <div class="tank-score p1"><b>P1 <span id="wins1"></span></b><div class="squad" id="squad0" aria-label="Player 1 squad"></div></div>
       <div id="wind" aria-label="Wind">WIND —</div>
-      <div class="tank-score p2"><b>P2 <span id="wins2"></span></b><meter id="hp2" min="0" max="100" value="100" aria-label="Player 2 health"></meter><output id="num2">100</output></div>
+      <div class="tank-score p2"><b>P2 <span id="wins2"></span></b><div class="squad" id="squad1" aria-label="Player 2 squad"></div></div>
     </div>
-    <div class="display"><canvas id="field" width="1272" height="512" role="img" aria-label="Side-on battlefield with two tanks on destructible terrain"></canvas>
+    <div class="display"><canvas id="field" width="1272" height="512" role="img" aria-label="Side-on battlefield with two squads, a lake, a bridge and a building"></canvas>
     <div id="result" hidden><p>ROUND OVER</p><strong id="winner"></strong><button id="again" type="button">Rematch</button></div></div>
     <div class="readout"><strong id="turn" aria-live="polite">Player 1</strong><span id="tip">Pick a shot or a drive.</span></div>
   </section>
@@ -40,11 +40,11 @@
       <button id="fire" type="button">FIRE</button>
     </fieldset>
     <div class="drivebar">
-      <button id="drive" type="button">DRIVE</button><span id="driveHint">Move instead of firing · 3 seconds</span>
+      <button id="drive" type="button">START TURN</button>
       <div id="drivePanel" class="drive-panel" hidden>
-        <button id="driveLeft" class="steer" type="button" aria-label="Drive left">◀</button>
-        <div class="drive-clock"><span id="driveTime" aria-hidden="true">3.0s</span><progress id="driveGauge" aria-label="Driving time remaining" max="3" value="3"></progress></div>
-        <button id="driveRight" class="steer" type="button" aria-label="Drive right">▶</button>
+        <button id="driveLeft" class="steer" type="button" aria-label="Move left">◀</button>
+        <div class="drive-clock"><span id="driveTime" aria-hidden="true">30.0s</span><progress id="driveGauge" aria-label="Turn time remaining" max="30" value="30"></progress></div>
+        <button id="driveRight" class="steer" type="button" aria-label="Move right">▶</button>
         <button id="park" type="button">END TURN</button>
       </div>
     </div>
