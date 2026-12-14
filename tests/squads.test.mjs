@@ -13,6 +13,7 @@ test('the prototype has 2 tanks and 3 infantry per side on one playable map',()=
   for(const side of [0,1]){
     assert.deepEqual(a.team(side).map(t=>t.kind),['tank','tank','infantry','infantry','infantry']);
     for(const t of a.team(side)){
+      assert.equal(t.shell,t.kind==='tank'?'he':'rifle');
       assert.ok(Number.isFinite(t.y)&&!a.solid(t.x,t.y-6));
       assert.ok(a.solid(t.x,t.y+t.foot));
       assert.ok(a.water.at(t.x,t.y)<.15);
@@ -37,7 +38,8 @@ test('turns alternate, rotate past defeated units, and share one move-and-fire b
 test('infantry move and use a grenade, bazooka or rifle within the active turn',()=>{
   for(const type of ['grenade','rocket','rifle']){
     const a=map();a.turnCursor[0]=2;const u=a.activeUnit;
-    assert.deepEqual(a.rounds(u),['grenade','rocket','rifle']);
+    assert.equal(u.shell,'rifle');
+    assert.deepEqual(a.rounds(u),['rifle','grenade','rocket']);
     assert.ok(a.startDrive());a.steer(1);const x=u.x;advance(a,.35);assert.ok(u.x>x);
     u.shell=type;
     const ammo=u.ammo[type];assert.ok(a.fire());assert.equal(a.phase,'shot');
@@ -119,4 +121,19 @@ test('rifle bullets travel on separate paths and the burst erodes soil',()=>{
   assert.notEqual(a.bullets[0].vy,a.bullets[1].vy);
   ready(a);assert.equal(a.shotSerial,8);
   assert.ok(a.ground.reduce((n,mat)=>n+Number(mat===1),0)<before);
+});
+
+test('rifle guide tracks the live centre round and stops at cover without damaging it',()=>{
+  const a=map(),t=a.team(0)[2];a.turnCursor[0]=2;
+  t.x=240;t.y=307;t.angle=0;
+  for(let row=67;row<80;row++)a.ground[row*N+66]=2;
+  const revision=a.terrainRev,guide=a.rifleGuide(t),end=guide.at(-1);
+  assert.ok(end.x>=264&&end.x<268);
+  assert.equal(a.material(end.x,end.y),2);
+  assert.equal(a.terrainRev,revision);
+  assert.equal(a.surfaceWear.size,0);
+  assert.ok(a.startDrive());
+  assert.ok(a.fire());
+  a.updateRifle(dt);
+  assert.deepEqual({x:a.bullets[0].x,y:a.bullets[0].y},guide[1]);
 });

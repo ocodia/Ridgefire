@@ -94,7 +94,7 @@ export class Arena{
       const kind=!squads||slot<2?'tank':'infantry',foot=kind==='tank'?8:2;
       return {x,y:this.surface(x,squads?270:0)-foot,vy:0,hp:kind==='tank'?100:60,
         i,slot,id:i*5+slot,kind,foot,wet:false,submerged:false,drown:0,bubbleClock:0,tread:0,rideY:null,
-        angle:kind==='tank'?54:32,power:kind==='tank'?68:56,shell:kind==='tank'?'he':'grenade',
+        angle:kind==='tank'?54:32,power:kind==='tank'?68:56,shell:kind==='tank'?'he':'rifle',
         ammo:loadouts[i],air:false,tilt:0};
     }));
   }
@@ -105,7 +105,7 @@ export class Arena{
   get winner(){return [0,1].find(i=>this.tanks.some(t=>t.i===i&&t.hp>0));}
   hasLostTeam(){return [0,1].some(i=>!this.tanks.some(t=>t.i===i&&t.hp>0));}
   rounds(t){
-    return t.kind==='infantry'?['grenade','rocket','rifle']:['he','dig','split'];
+    return t.kind==='infantry'?['rifle','grenade','rocket']:['he','dig','split'];
   }
   advanceTurn(){
     if(this.hasLostTeam()){this.phase='over';return;}
@@ -197,6 +197,36 @@ export class Arena{
     return {x:t.x+vx*offset,y:t.y-8+vy*offset,vx:vx*speed,vy:vy*speed,type:t.shell,age:0,owner:t.id};
 
   }
+  rifleRound(t,spread=0,i=0){
+    const angle=t.angle*Math.PI/180+spread,dir=t.i?-1:1,speed=760+(i%3)*35;
+    return {x:t.x,y:t.y-8,vx:Math.cos(angle)*dir*speed,
+      vy:-Math.sin(angle)*speed,owner:t.id,age:0,delay:i*.049};
+  }
+  traceRifleStep(b,dt){
+    b.vx+=this.wind*9*dt;b.vy+=110*dt;
+    const dx=b.vx*dt,dy=b.vy*dt,slices=Math.ceil(Math.hypot(dx,dy)/1.5);
+    for(let i=1;i<=slices;i++){
+      const x=b.x+dx*i/slices,y=b.y+dy*i/slices;
+      if(x<0||x>=W||y<0||y>=H)return {x,y};
+      const mat=this.material(x,y);
+      if(mat)return {x,y,mat};
+      if(this.water.at(x,y)>.40)return {x,y,wet:true};
+      const victim=this.hitUnit(x,y,b);
+      if(victim)return {x,y,victim};
+    }
+    b.x+=dx;b.y+=dy;
+    return null;
+  }
+  rifleGuide(t){
+    const round=this.rifleRound(t),points=[{x:round.x,y:round.y}];
+    // Preview the centre shot, not the full spread or subsequent erosion.
+    for(let i=0;i<42;i++){
+      const hit=this.traceRifleStep(round,1/120);
+      const {x,y}=hit??round;points.push({x,y});
+      if(hit)break;
+    }
+    return points;
+  }
   fire(){
     const t=this.activeUnit;
     if(this.phase!==(this.squads?'drive':'aim')||!t.hp||!this.rounds(t).includes(t.shell))return false;
@@ -204,15 +234,8 @@ export class Arena{
     const shot=this.launch(t);
     if(t.shell in t.ammo)t.ammo[t.shell]--;
     if(t.shell==='rifle'){
-      const theta=t.angle*Math.PI/180,dir=t.i?-1:1;
-      // A fixed arcade fan. The round paths are integrated in world pixels,
-      // independently of the shell solver and without an instant hit ray.
       const fan=[0,-.024,.021,-.05,.048,-.016,.033,-.034];
-      this.burstQueue=fan.map((spread,i)=>{
-        const angle=theta+spread;
-        return {x:t.x,y:t.y-8,vx:Math.cos(angle)*dir*(760+(i%3)*35),
-          vy:-Math.sin(angle)*(760+(i%3)*35),owner:t.id,age:0,delay:i*.049};
-      });
+      this.burstQueue=fan.map((spread,i)=>this.rifleRound(t,spread,i));
       this.updateRifle(0);
     }else this.shots.push(shot);
     this.driveDir=this.driveVx=0;this.phase='shot';this.quiet=0;return true;
@@ -230,23 +253,13 @@ export class Arena{
     for(const b of this.bullets){
       b.age+=dt;
       if(b.age>.7)continue;
-      b.vx+=this.wind*9*dt;b.vy+=110*dt;
-      const dx=b.vx*dt,dy=b.vy*dt,slices=Math.ceil(Math.hypot(dx,dy)/1.5);
-      let stopped=false;
-      for(let i=1;i<=slices;i++){
-        const x=b.x+dx*i/slices,y=b.y+dy*i/slices;
-        if(x<0||x>=W||y<0||y>=H){stopped=true;break;}
-        const mat=this.material(x,y);
-        if(mat){
-          if(mat===6){this.shatterPane(x,y,b.vx);broke=true;}
-          else if(this.chipSurface(x,y,mat,b.vx))broke=true;
-          stopped=true;break;
-        }
-        if(this.water.at(x,y)>.40){this.water.chipSplash(x,y,Math.sign(b.vx));stopped=true;break;}
-        const victim=this.hitUnit(x,y,b);
-        if(victim){this.hurt(victim,types.rifle.damage,x-Math.sign(b.vx)*9,y);stopped=true;break;}
-      }
-      if(!stopped){b.x+=dx;b.y+=dy;this.bullets[alive++]=b;}
+      const hit=this.traceRifleStep(b,dt);
+      if(!hit){this.bullets[alive++]=b;continue;}
+      const {x,y,mat,wet,victim}=hit;
+      if(mat===6){this.shatterPane(x,y,b.vx);broke=true;}
+      else if(mat){if(this.chipSurface(x,y,mat,b.vx))broke=true;}
+      else if(wet)this.water.chipSplash(x,y,Math.sign(b.vx));
+      else if(victim)this.hurt(victim,types.rifle.damage,x-Math.sign(b.vx)*9,y);
     }
     this.bullets.length=alive;
     if(broke)this.detach();

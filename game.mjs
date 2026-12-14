@@ -197,7 +197,14 @@ function paint(now){
   const a=arena, t=a.activeUnit;
   if(!reduced.matches)atmosphere.paint(ctx);
   paintSpray(a);
-  if(a.phase==='drive'&&t.hp&&t.shell!=='rifle'){
+  if(a.phase==='drive'&&t.hp&&t.shell==='rifle'){
+    const points=a.rifleGuide(t);
+    ctx.save();ctx.setLineDash([6,4]);ctx.beginPath();
+    ctx.moveTo(points[0].x,points[0].y);
+    for(let i=1;i<points.length;i++)ctx.lineTo(points[i].x,points[i].y);
+    ctx.strokeStyle='#0b1624';ctx.lineWidth=4;ctx.stroke();
+    ctx.strokeStyle=colours[t.i];ctx.lineWidth=1.5;ctx.stroke();ctx.restore();
+  }else if(a.phase==='drive'&&t.hp){
     const s=a.launch(t);ctx.fillStyle=colours[a.player];
     for(let i=1;i<=6;i++){
       const d=i*.055, x=s.x+s.vx*d+(t.shell==='rocket'?.9:2.5)*a.wind*d*d,y=s.y+s.vy*d+G*(t.shell==='rocket'?.24:.5)*d*d;
