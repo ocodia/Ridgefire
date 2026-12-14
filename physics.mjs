@@ -1,11 +1,17 @@
-import {Water} from './water.mjs';
+import {Water} from './water.mjs?v=12';
 export const W=2880,H=512,C=4,N=W/C,M=H/C,G=218;
-export const DRIVE_SECONDS=30;
-export const TANKS_PER_TEAM=2,INFANTRY_PER_TEAM=6,SQUAD_SIZE=TANKS_PER_TEAM+INFANTRY_PER_TEAM;
+export const DRIVE_SECONDS=30,MIN_TURN_SECONDS=10,MAX_TURN_SECONDS=120;
+export function normaliseTurnSeconds(value){
+  return Number.isFinite(value)?Math.max(MIN_TURN_SECONDS,Math.min(MAX_TURN_SECONDS,Math.round(value))):DRIVE_SECONDS;
+}
+export const TANKS_PER_TEAM=2,INFANTRY_PER_TEAM=6,SQUAD_SIZE=TANKS_PER_TEAM+INFANTRY_PER_TEAM+1;
+export const HELI_FUEL=55,HELI_HP=80,HELIPAD=9;
 export const DROWN_RATE=4;
 const FLAME_REACH=132,FLAME_TIME=.27;
 // Arcade HP per second at full heat; infantry can escape a brief exposure.
-const FIRE_DAMAGE={tank:2.8,infantry:28};
+const FIRE_DAMAGE={tank:2.8,infantry:28,helicopter:7};
+const crushable=mat=>mat===2||mat===3||mat===4||mat===6||mat===BUILD_MATERIAL;
+const diggable=mat=>mat===1||mat===5||mat===TIMBER||crushable(mat);
 const structureFuel=mat=>mat===2||mat===3||mat===BUILD_MATERIAL||mat===TIMBER;
 const fireSteps=[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
 export const BUILD_MIN=24,BUILD_MAX=192,BUILD_MATERIAL=7,TIMBER=8;
@@ -40,16 +46,23 @@ export function tankTrackPose(t,surface){
 }
 export function tankBodyY(t,surface){return tankTrackPose(t,surface).y;}
 
+export const DYNAMITE_FUSE=5;
 export const types={
   he:{name:'HE',radius:49,damage:75},
   dig:{name:'Digger',radius:43,damage:55},
   split:{name:'Split',radius:29,damage:39},
   grenade:{name:'Grenade',radius:37,damage:48},
+  dynamite:{name:'Dynamite',radius:49,damage:75},
   rocket:{name:'Bazooka',radius:44,damage:61},
+  heliMissile:{name:'Missile',radius:41,damage:61},
+  heliBomb:{name:'Bomb',radius:48,damage:72},
   rifle:{name:'Rifle',radius:0,damage:4},
   flame:{name:'Flamethrower',short:'Flame'},
   airburst:{name:'Split strike',radius:27,damage:31}
 };
+const ROTOR_WASH_REACH=60,INFANTRY_GRENADE_SPLASH=1.75;
+const lethalHelicopterImpact=new Set(['he','dig','split','rocket']);
+const inHelicopterHull=(t,x,y)=>Math.hypot((t.x-x)/19,(t.y-y-1)/9)<1;
 const strikeOffsets={fire:[-38,0,38],split:[-88,-44,0,44,88]};
 export function strikeColumns(kind,x){
   const offsets=strikeOffsets[kind];
@@ -62,16 +75,20 @@ export function seeded(seed){
   return ()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};
 }
 export class Arena{
-  constructor(seed, {water=true,squads=false,starter=0}={}){
+  constructor(seed, {water=true,squads=false,forest=true,starter=0,turnSeconds=DRIVE_SECONDS}={}){
+    this.turnSeconds=normaliseTurnSeconds(turnSeconds);
     this.rand=seeded(seed); this.ground=new Uint8Array(N*M);
 
-    this.airCalls=[2,2];this.fires=[];this.airImpacts=[];
+    this.charge=null;this.airCalls=[2,2];this.fires=[];this.airImpacts=[];
     this.structureFires=new Map();this.structureFireClock=0;this.caveIns=new Set();this.tunnelPosts=new Map();
     this.chunks=[];this.dust=[];this.flashes=[];this.shots=[];this.smoke=[];this.wake=[];this.wreck=[];this.chips=[];
     this.water=new Water(N,M,C,this.ground);this.waterGroundRev=0;
     this.chipRandom=seeded(seed^0x5380c2);
     this.trackRandom=seeded(seed^0x3bc971);this.bubbles=[];
     this.fx=seeded(seed^0xacef1238);
+    this.washRandom=seeded(seed^0xbe11c7);
+    this.treeRandom=seeded(seed^0x1726e91);this.trees=[];this.treeBins=[];this.treeFires=new Set();
+    this.treeClock=0;this.treeGroundRev=0;
 
     this.terrainRev=0;this.wind=this.nextWind();this.phase='aim';this.player=0;
     const r=this.rand, a=r()*6.28,b=r()*6.28,d=r()*6.28;
@@ -102,20 +119,23 @@ export class Arena{
         this.water.pool(left,right,level);
       }
     }
-    this.squads=squads;
+    this.squads=squads;this.helipads=[];
     this.bullets=[];this.burstQueue=[];this.flames=[];this.flameScorched=new Set();this.surfaceWear=new Map();this.shotSerial=0;this.turnCursor=[0,0];
     const squadStarts=squads?this.buildSquadMap(seed,water):null;
     if(squads)this.player=starter;
     this.water.finish();
-    const loadouts=Array.from({length:2},()=>({dig:2,split:2,grenade:4,rocket:3,flame:4}));
+    const loadouts=Array.from({length:2},()=>({dig:2,split:2,grenade:4,rocket:3,flame:4,dynamite:2}));
     const starts=squadStarts??spawns.map(x=>[x]);
     this.tanks=starts.flatMap((xs,i)=>xs.map((x,slot)=>{
-      const kind=!squads||slot<TANKS_PER_TEAM?'tank':'infantry',foot=kind==='tank'?8:2;
-      return {x,y:this.surface(x)-foot,vy:0,hp:kind==='tank'?100:60,
+      const kind=!squads||slot<TANKS_PER_TEAM?'tank':slot===SQUAD_SIZE-1?'helicopter':'infantry';
+      const heli=kind==='helicopter',foot=kind==='tank'?8:heli?10:2;
+      return {x,y:this.surface(x)-foot,vy:0,hp:kind==='tank'?100:heli?HELI_HP:60,
         i,slot,id:i*(squads?SQUAD_SIZE:1)+slot,kind,foot,facing:i?-1:1,wet:false,submerged:false,drown:0,bubbleClock:0,tread:0,rideY:null,
-        angle:kind==='tank'?54:32,power:kind==='tank'?68:56,shell:kind==='tank'?'he':'rifle',
-        ammo:loadouts[i],air:false,tilt:0};
+        angle:kind==='tank'?54:heli?0:32,power:kind==='tank'?68:56,shell:kind==='tank'?'he':heli?'heliMissile':'rifle',
+        ammo:heli?{heliMissile:3,heliBomb:2}:loadouts[i],air:false,tilt:0,
+        ...(heli?{fuel:HELI_FUEL,vx:0,landed:true,serviceSerial:0}:{})};
     }));
+    if(squads&&forest)this.growGroves();
   }
   get activeUnit(){
     return this.tanks[this.squads?this.player*SQUAD_SIZE+this.turnCursor[this.player]:this.player];
@@ -124,7 +144,8 @@ export class Arena{
   get winner(){return [0,1].find(i=>this.tanks.some(t=>t.i===i&&t.hp>0));}
   hasLostTeam(){return [0,1].some(i=>!this.tanks.some(t=>t.i===i&&t.hp>0));}
   rounds(t){
-    return t.kind==='infantry'?['rifle','grenade','rocket','flame']:['he','dig','split'];
+    if(t.kind==='helicopter')return ['heliMissile','heliBomb'];
+    return t.kind==='infantry'?['rifle','grenade','rocket','flame','dynamite']:['he','dig','split'];
   }
   selectUnit(id){
     if(!this.squads||this.phase!=='aim')return false;
@@ -207,7 +228,13 @@ export class Arena{
       }
       heights[col]=snap(h);
     }
+    const padXs=[40,W-40];
+    this.helipads=padXs.map((x,team)=>{
+      const base=heights[x/C];
+      return {x,team,base,y:base-44};
+    });
     const pads=starts.flat().map(x=>({lo:x-15,hi:x+15,y:heights[x/C],feather:24}));
+    for(const {x,base} of this.helipads)pads.push({lo:x-24,hi:x+24,y:base,feather:14});
     for(const lot of lots){
       lot.lo=snap(lot.x-lot.w/2);
       lot.floor=heights[lot.x/C];
@@ -252,12 +279,154 @@ export class Arena{
         }
       }
     }
+    for(const {x,y,base,team} of this.helipads){
+      // One-storey service building. The roof pad rides on ordinary,
+      // destructible structure rather than being pinned in the air.
+      rect(x-24,y,48,C,HELIPAD);
+      rect(x-24,y+C,48,C,3);
+      for(const wall of [x-20,x+12])rect(wall,y+2*C,8,base-y-2*C,2);
+      rect(x-12,y+24,24,C,6);
+      rect(x-20,base-C,40,C,4);
+      starts[team].push(x);
+    }
     return starts;
+  }
+  growGroves(){
+    const r=this.treeRandom;
+    for(let i=0;i<8;i++){
+      const start=86+i*(W-172)/8,span=(W-172)/8;
+      const mid=start+span*(.25+r()*.50),gap=25+r()*12;
+      for(let j=-2;j<=2;j++){
+        const target=mid+j*gap+(r()-.5)*8;
+        for(const offset of [0,-12,12,-24,24,-36,36]){
+          const x=Math.round((target+offset)/C)*C,y=this.surface(x);
+          if(x<64||x>=W-64||!Number.isFinite(y))continue;
+          if(this.tanks.some(t=>Math.abs(t.x-x)<23)||this.trees.some(t=>Math.abs(t.x-x)<23))continue;
+          if(this.water.at(x,y-6)>.28||[-14,-7,0,7,14].some(dx=>{
+            const floor=this.surface(x+dx);
+            return this.material(x+dx,floor)!==1||Math.abs(floor-y)>13;
+          }))continue;
+          this.addTree(x,y,41+r()*24);break;
+        }
+      }
+    }
+  }
+  addTree(x,y,height){
+    const r=this.treeRandom,top=Math.round((y-height)/4)*4;
+    const tree={x,y,top,down:false,cells:[]};
+    const cell=(px,py,w,h,tone,hp,wood=false)=>{
+      tree.cells.push({tree,x:px,y:py,w,h,tone,hp,max:hp,burn:0,heat:0,wood});
+    };
+    cell(x-2,top+13,5,y-top-13,0,12,true);
+    for(let row=0;row<5;row++){
+      const spread=[0,1,1,2,2][row],lean=row<2?Math.round((r()-.5)*2)*3:0;
+      for(let col=-spread;col<=spread;col++){
+        if(row===4&&Math.abs(col)>1&&r()<.4)continue;
+        const px=x+col*7-3+lean,py=top+row*6+(col&&r()<.30?2:0);
+        cell(px,py,7,7,Math.floor(r()*3),3);
+      }
+    }
+    this.trees.push(tree);
+    for(let col=Math.max(0,Math.floor((x-23)/C));col<=Math.min(N-1,Math.floor((x+23)/C));col++)
+      (this.treeBins[col]??=[]).push(tree);
+    return tree;
+  }
+  treeAt(x,y){
+    for(const t of this.treeBins[Math.floor(x/C)]??[]){
+      if(t.down||y<t.top||y>=t.y)continue;
+      for(let i=t.cells.length-1;i>=0;i--){
+        const c=t.cells[i];
+        if(c.hp>0&&x>=c.x&&x<c.x+c.w&&y>=c.y&&y<c.y+c.h)return c;
+      }
+    }
+    return null;
+  }
+  lightTree(c){
+    if(c.hp<=0||c.burn||this.water.at(c.x+c.w/2,c.y+c.h/2)>.4)return;
+    c.burn=1;this.treeFires.add(c);
+  }
+  damageTree(c,amount,dir=0){
+    if(c.hp<=0)return;
+    c.hp=Math.max(0,c.hp-amount);
+    if(c.hp)return;
+    this.treeFires.delete(c);c.burn=0;
+    if(c.wood){this.fellTree(c.tree,dir);return;}
+    const r=this.treeRandom;
+    for(let i=0;i<3&&this.dust.length<370;i++)this.dust.push({
+      x:c.x+r()*c.w,y:c.y+r()*c.h,vx:dir*(17+r()*36)+(r()-.5)*50,vy:-r()*38,
+      size:2,life:.45+r()*.53,material:10
+    });
+  }
+  fellTree(t,dir=1){
+    if(t.down)return;
+    t.down=true;
+    const r=this.treeRandom,side=dir||((r()<.5)?-1:1),burnt=t.cells[0].heat>1;
+    for(const c of t.cells){
+      if(!c.wood&&c.hp>0)this.damageTree(c,c.hp,side);
+      this.treeFires.delete(c);c.burn=c.hp=0;
+    }
+    for(let i=0;i<3;i++)this.wreck.push({
+      part:'branch',x:t.x+side*i*3,y:t.y-9-i*9,vx:side*(28+r()*31),vy:-15-r()*31,
+      angle:side*.65,spin:side*(2+r()*4),w:8+r()*7,h:3+i*.45,
+      colour:burnt?'#50433b':i===0?'#8a6b50':'#6e573f',age:0,rest:false
+    });
+  }
+  blastTrees(x,y,rad){
+    for(const t of this.trees){
+      if(t.down||Math.abs(t.x-x)>rad+21||y<t.top-rad||y>t.y+rad)continue;
+      for(const c of t.cells){
+        if(c.hp<=0)continue;
+        const d=Math.hypot(x-clamp(x,c.x,c.x+c.w),y-clamp(y,c.y,c.y+c.h));
+        if(d>=rad)continue;
+        this.damageTree(c,d<rad*.46?c.wood?12:3:d<rad*.76?2:1,Math.sign(t.x-x));
+        if(c.hp>0&&d<rad*.79)this.lightTree(c);
+      }
+    }
+  }
+  updateTrees(dt,rainAt){
+    if(this.treeGroundRev!==this.terrainRev){
+      this.treeGroundRev=this.terrainRev;
+      for(const t of this.trees)if(!t.down&&!this.solid(t.x,t.y+1))this.fellTree(t);
+    }
+    if(!this.treeFires.size){this.treeClock=0;return;}
+    this.treeClock+=dt;
+    if(this.treeClock<.12)return;
+    const elapsed=this.treeClock;this.treeClock=0;
+    const spread=[];
+    for(const c of this.treeFires){
+      const px=c.x+c.w/2,py=c.y+c.h/2,rain=rainAt(px);
+      c.burn=clamp(c.burn+elapsed*(.14-rain*1.6),0,1);
+      if(c.burn<=.05||this.water.at(px,py)>.42){c.burn=0;this.treeFires.delete(c);continue;}
+      const previous=c.heat;
+      c.heat+=elapsed*c.burn*Math.max(.1,1-rain);
+      if(previous<.45&&c.heat>=.45&&rain<.5){
+        for(const t of this.treeBins[Math.floor(px/C)]??[])for(const n of t.cells){
+          if(n===c||n.hp<=0||n.burn)continue;
+          const dx=Math.max(c.x-n.x-n.w,n.x-c.x-c.w,0),dy=Math.max(c.y-n.y-n.h,n.y-c.y-c.h,0);
+          if(dx<=7&&dy<=7)spread.push(n);
+        }
+      }
+      if(c.heat>=(c.wood?3.7:1.65+c.tone*.2))this.damageTree(c,c.hp);
+    }
+    for(const c of spread)this.lightTree(c);
+  }
+  bulldozeTree(t,front,dir,dt){
+    for(const tree of this.treeBins[Math.floor(front/C)]??[]){
+      if(tree.down||Math.abs(front-tree.x)>4||t.y+6<tree.top+13||t.y-8>tree.y)continue;
+      if(dir&&!t.air){
+        tree.push=(tree.push??0)+dt;
+        if(tree.push>=.32){this.fellTree(tree,dir);return false;}
+      }
+      return true;
+    }
+    return false;
   }
   material(x,y){return this.solid(x,y)?this.ground[Math.floor(y/C)*N+Math.floor(x/C)]:0;}
   hitUnit(x,y,s){
     return this.tanks.find(t=>t.hp>0&&(t.id!==s.owner||s.age>.25)
-      &&Math.hypot(t.x-x,t.y-(t.kind==='tank'?4:7)-y)<(t.kind==='tank'?15:8));
+      &&(t.kind==='helicopter'
+        ?inHelicopterHull(t,x,y)
+        :Math.hypot(t.x-x,t.y-(t.kind==='tank'?4:7)-y)<(t.kind==='tank'?15:8)));
   }
   shatterPane(x,y,vx){
     if(this.material(x,y)!==6)return;
@@ -298,6 +467,11 @@ export class Arena{
   }
   launch(t,angle=t.angle,power=t.power){
     const a=angle*Math.PI/180, dir=t.facing, vx=Math.cos(a)*dir,vy=-Math.sin(a);
+    if(t.kind==='helicopter'){
+      if(t.shell==='heliBomb')return {x:t.x,y:t.y+7,vx:t.vx*.8,vy:Math.max(22,t.vy+28),type:t.shell,age:0,owner:t.id};
+      const speed=170+power*3.1;
+      return {x:t.x+vx*22,y:t.y+vy*22,vx:vx*speed+t.vx*.35,vy:vy*speed,type:t.shell,age:0,owner:t.id};
+    }
     const inf=t.kind==='infantry',offset=inf?10:21;
     const speed=t.shell==='grenade'?45+power*3.35:t.shell==='rocket'?175+power*4.4:65+power*5.05;
     return {x:t.x+vx*offset,y:t.y-8+vy*offset,vx:vx*speed,vy:vy*speed,type:t.shell,age:0,owner:t.id};
@@ -316,6 +490,8 @@ export class Arena{
       if(x<0||x>=W||y<0||y>=H)return {x,y};
       const mat=this.material(x,y);
       if(mat)return {x,y,mat};
+      const tree=this.treeAt(x,y);
+      if(tree)return {x,y,tree};
       if(this.water.at(x,y)>.40)return {x,y,wet:true};
       const victim=this.hitUnit(x,y,b);
       if(victim)return {x,y,victim};
@@ -342,6 +518,8 @@ export class Arena{
       if(x<0||x>=W||y<0||y>=H||this.water.at(x,y)>.36)return {...ray,blocked:true};
       const mat=this.material(x,y);
       if(mat)return {...ray,hot:true,mat};
+      const tree=this.treeAt(x,y);
+      if(tree)return {...ray,hot:true,tree};
       const post=posts.find(p=>Math.abs(p.x-x)<2&&y>=p.top&&y<=p.bottom);
       if(post)return {...ray,hot:true,post:post.roof};
       const victim=this.hitUnit(x,y,{owner:t.id,age:0});
@@ -361,14 +539,36 @@ export class Arena{
       const bucket=Math.floor(f.x/9)+Math.floor(f.y/9)*W;
       if(this.flameScorched.has(bucket))continue;
       this.flameScorched.add(bucket);
+      if(f.tree)this.lightTree(f.tree);
       if(structureFuel(f.mat))this.lightStructure(this.fireCell(Math.floor(f.x/C),Math.floor(f.y/C)));
       else if(f.mat===1||f.mat===5)this.ignite(f.x,f.y,false);
       this.plume(f.x,f.y,2,8,true);
     }
     this.flames.length=live;
   }
+  canPlant(){
+    const t=this.activeUnit;
+    return this.phase==='drive'&&t.kind==='infantry'&&t.hp>0&&t.ammo.dynamite>0&&!t.air&&!t.swimming&&!this.charge&&!this.strikeMode&&!this.buildMode;
+  }
+  plant(){
+    if(!this.canPlant())return false;
+    const t=this.activeUnit;
+    t.ammo.dynamite--;
+    this.charge={x:t.x,y:t.y+t.foot-3,left:DYNAMITE_FUSE};
+    return true;
+  }
+  canFireHelicopter(t=this.activeUnit){
+    return this.phase==='drive'&&t.kind==='helicopter'&&t.hp>0&&!t.landed&&t.ammo[t.shell]>0;
+  }
   fire(){
     const t=this.activeUnit;
+    if(t.kind==='helicopter'){
+      if(!this.canFireHelicopter(t))return false;
+      t.ammo[t.shell]--;this.shots.push(this.launch(t));
+      this.endDrive();this.phase='shot';return true;
+    }
+    if(t.shell==='dynamite')return this.plant();
+    if(this.charge)return false;
     if(this.strikeMode||this.buildMode||this.phase!==(this.squads?'drive':'aim')||!t.hp||!this.rounds(t).includes(t.shell))return false;
     if(t.shell in t.ammo&&!t.ammo[t.shell])return false;
     if(t.shell in t.ammo)t.ammo[t.shell]--;
@@ -385,7 +585,7 @@ export class Arena{
     this.driveDir=this.driveVx=0;this.phase='shot';this.quiet=0;return true;
   }
   toggleStrike(){
-    if(!this.squads||this.phase!=='drive'||!this.activeUnit.hp||this.airCalls[this.player]<1)return false;
+    if(this.charge||!this.squads||this.phase!=='drive'||!this.activeUnit.hp||this.activeUnit.kind==='helicopter'||this.airCalls[this.player]<1)return false;
     this.strikeMode=!this.strikeMode;
     if(this.strikeMode){
       this.buildMode=this.digMode=this.digDown=this.digUp=false;
@@ -409,6 +609,7 @@ export class Arena{
   *fireEffects(){
     yield* this.fires;
     yield* this.structureFires.values();
+    for(const c of this.treeFires)yield {x:c.x+c.w/2,y:c.y+c.h-1,fuel:c.burn*.6};
     for(const [i,post] of this.tunnelPosts){
       const fire=this.structureFires.get(i);
       if(fire)yield {x:post.x,y:post.bottom-12,fuel:fire.fuel*.8,timber:true};
@@ -498,6 +699,8 @@ export class Arena{
         if(this.solid(x+(lx-x)*j/d,y-2+(ly-y+2)*j/d))return false;
       return true;
     };
+    for(const t of this.trees)if(!t.down&&Math.abs(t.x-x)<40)for(const c of t.cells)
+      if(c.hp>0&&visible(c.x+c.w/2,clamp(y,c.y+1,c.y+c.h-1)))this.lightTree(c);
     if(splash)for(const [i,post] of this.tunnelPosts)
       if(visible(post.x,clamp(y-3,post.top+1,post.bottom-2)))this.lightStructure(i);
     const col=Math.floor(x/C),row=Math.floor(y/C);
@@ -595,9 +798,10 @@ export class Arena{
       if(b.age>.7)continue;
       const hit=this.traceRifleStep(b,dt);
       if(!hit){this.bullets[alive++]=b;continue;}
-      const {x,y,mat,wet,victim}=hit;
+      const {x,y,mat,wet,victim,tree}=hit;
       if(mat===6){this.shatterPane(x,y,b.vx);broke=true;}
       else if(mat){if(this.chipSurface(x,y,mat,b.vx))broke=true;}
+      else if(tree)this.damageTree(tree,1,Math.sign(b.vx));
       else if(wet)this.water.chipSplash(x,y,Math.sign(b.vx));
       else if(victim)this.hurt(victim,types.rifle.damage,x-Math.sign(b.vx)*9,y);
     }
@@ -624,8 +828,72 @@ export class Arena{
     if(this.phase!=='aim'||!this.activeUnit.hp)return false;
     this.strikeMode=false;this.buildMode=false;this.buildAngle=0;this.buildLength=96;
     this.activeUnit.digging=false;this.digMode=false;this.digDown=false;this.digUp=false;this.digGrade=null;this.trenchClock=0;this.tunnel=null;this.tunnelDir=0;
-    this.swimDown=false;this.phase='drive'; this.driveTime=DRIVE_SECONDS; this.driveDir=0; this.driveVx=0; this.quiet=0; this.trackBite=0; this.trackDust=0;
+    this.swimDown=false;this.phase='drive'; this.driveTime=this.turnSeconds;this.driveBudget=this.turnSeconds;this.flightY=0; this.driveDir=0; this.driveVx=0; this.quiet=0; this.trackBite=0; this.trackDust=0; this.crushClock=0; this.crushColumn=-1;
     return true;
+  }
+  steerFlight(pitch){
+    this.flightY=this.phase==='drive'&&this.activeUnit.kind==='helicopter'?Math.sign(pitch):0;
+  }
+  padReady(pad){
+    return [-8,0,8].every(dx=>this.material(pad.x+dx,pad.y)===HELIPAD);
+  }
+  fly(t,dt){
+    const throttle=this.flightY||0,dir=this.driveDir;
+    const feet=t.y+t.foot;
+    const probes=[-12,0,12];
+    if(t.landed){
+      if(throttle<0&&t.fuel>0||!probes.some(dx=>this.solid(t.x+dx,feet+1))){t.landed=false;t.air=true;}
+      else return;
+    }
+    const powered=t.fuel>0;
+    if(powered)t.fuel=Math.max(0,t.fuel-dt);
+    const target=powered?dir*120:0;
+    t.vx+=clamp(target-t.vx,-175*dt,175*dt);
+    if(dir&&Math.abs(t.vx)>8)t.facing=Math.sign(t.vx);
+    // Gravity always acts; powered lift damps towards the chosen climb rate.
+    const targetV=throttle<0?-76:throttle>0?66:0;
+    const lift=powered?clamp(G+(t.vy-targetV)*5,0,G*2.25):0;
+    t.vy+= (G-lift)*dt;
+    t.tilt+=(clamp(t.vx/390,-.30,.30)-t.tilt)*(1-Math.exp(-4*dt));
+    const nx=clamp(t.x+t.vx*dt,24,W-24),edge=nx+Math.sign(t.vx)*16;
+    if([-7,0,6].some(dy=>this.solid(edge,t.y+dy)))t.vx=0;else t.x=nx;
+    const ny=Math.max(23,t.y+t.vy*dt);
+    if(t.vy<0&&(ny===23||probes.some(dx=>this.solid(t.x+dx,ny-9))))t.vy=0;
+    else if(t.vy>=0){
+      const floor=Math.min(...probes.map(dx=>this.surface(t.x+dx,t.y+5)));
+      if(ny+t.foot>=floor){
+        const impact=t.vy;t.y=floor-t.foot;t.vx=t.vy=t.tilt=0;t.landed=true;t.air=false;
+        if(impact>105)this.hurt(t,Math.ceil((impact-90)*.40),t.x,t.y);
+        const pad=this.helipads[t.i];
+        if(t.hp&&pad&&Math.abs(t.x-pad.x)<=11&&floor===pad.y&&this.padReady(pad)){
+          t.fuel=HELI_FUEL;t.ammo.heliMissile=3;t.ammo.heliBomb=2;t.serviceSerial++;
+          this.endDrive();
+        }
+      }else t.y=ny;
+    }else t.y=ny;
+    if(t.hp>0&&(this.water.at(t.x,t.y+5)>.45||t.y>=H-4))this.hurt(t,t.hp,t.x,t.y);
+  }
+  rotorWash(t,dt){
+    if(!t.hp||t.landed||!t.air||t.fuel<=0){t.washClock=0;return;}
+    t.washClock=(t.washClock??0)+dt;
+    if(t.washClock<1/24)return;
+    t.washClock-=1/24;
+    if(this.dust.length>=360)return;
+    const foot=t.y+t.foot,r=this.washRandom;
+    for(let i=0;i<3;i++){
+      const side=r()<.5?-1:1,x=t.x+side*(6+r()*26);
+      if(x<0||x>=W||this.solid(x,foot))continue;
+      let y=Math.floor(foot/C)*C+C;
+      const end=Math.min(H-1,foot+ROTOR_WASH_REACH);
+      while(y<=end&&!this.solid(x,y))y+=C;
+      if(y>end||this.water.at(x,y-2)>.32)continue;
+      const closeness=1-(y-foot)/ROTOR_WASH_REACH;
+      if(r()>=closeness**1.45)continue;
+      const mat=this.material(x,y);
+      this.dust.push({x,y:y-2,vx:side*(26+r()*52)*(0.5+closeness)+this.wind*4,
+        vy:-(18+r()*42)*(0.5+closeness),size:r()<.78?2:3,
+        life:.23+r()*.42,material:mat===1?undefined:mat});
+    }
   }
   steer(dir){
     if(this.phase==='drive')this.driveDir=Math.sign(dir);
@@ -689,7 +957,7 @@ export class Arena{
   }
   canHop(){
     const t=this.activeUnit;
-    if(this.phase!=='drive'||!t.hp||t.hopping||this.buildMode||this.strikeMode)return false;
+    if(this.phase!=='drive'||!t.hp||t.kind==='helicopter'||t.hopping||this.buildMode||this.strikeMode)return false;
     const inf=t.kind==='infantry',span=inf?3:9,head=inf?23:17;
     if([-span,0,span].some(dx=>this.solid(t.x+dx,t.y-head)))return false;
     if(this.waterTakeoff(t)!==null)return true;
@@ -706,7 +974,7 @@ export class Arena{
     return true;
   }
   toggleBuild(){
-    if(this.phase!=='drive'||!this.activeUnit.hp)return false;
+    if(this.charge||this.phase!=='drive'||!this.activeUnit.hp||this.activeUnit.kind==='helicopter')return false;
     this.buildMode=!this.buildMode;
     if(this.buildMode){
       this.strikeMode=false;this.digMode=false;this.digDown=false;this.digUp=false;this.activeUnit.digging=false;this.tunnel=null;this.trenchClock=0;
@@ -751,6 +1019,8 @@ export class Arena{
   endDrive(){
     if(this.phase!=='drive')return false;
     this.activeUnit.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;this.digUp=false;this.buildMode=false;this.strikeMode=false;
+    const t=this.activeUnit;
+    if(t.kind==='helicopter'){t.vx=t.vy=t.tilt=0;this.flightY=0;}
     this.phase='rollout'; this.driveDir=0; this.quiet=0; return true;
   }
   driveTank(t,dt){
@@ -758,6 +1028,7 @@ export class Arena{
       this.driveTime=Math.max(0,this.driveTime-dt);
       if(this.driveTime<1e-6)this.endDrive();
     }
+    if(t.kind==='helicopter'){if(t.hp&&this.phase==='drive')this.fly(t,dt);return;}
     if(!t.hp){this.endDrive();this.driveVx=0;return;}
     if(t.kind==='infantry'){this.walk(t,dt);return;}
     if(this.squads&&this.phase==='rollout'&&(t.swimming||t.submerged)){this.driveVx=0;return;}
@@ -780,8 +1051,12 @@ export class Arena{
       this.driveVx+=clamp(target-this.driveVx,-change,change);
     }
     const vx=this.driveVx;
-    if(!vx)return;
+    if(!vx){this.crushClock=0;return;}
     const nx=clamp(t.x+vx*dt,-16,W+16), front=nx+Math.sign(vx)*12;
+    if(this.bulldozeTree(t,front,dir===Math.sign(vx)?dir:0,dt)){this.driveVx=0;return;}
+    if(this.crushStructure(t,front,dir===Math.sign(vx)&&!t.air?dt:0)){
+      this.driveVx=0;return;
+    }
     if(this.solid(front,t.y)||this.solid(front,t.y+5)){
       // The tracks can climb shallow steps, not crater walls or ceilings.
       const top=this.surface(front,t.y-10), lift=t.y+8-top;
@@ -840,6 +1115,10 @@ export class Arena{
     this.tunnel=null;
     if(x!==t.x&&(!t.swimming||dir))t.facing=Math.sign(x-t.x);
     t.roll=(t.roll??0)+x-t.x;t.x=x;
+  }
+  removeDugTile(i){
+    if(this.ground[i]===TIMBER)this.caveIns.add(i);
+    this.ground[i]=0;this.surfaceWear.delete(i);this.structureFires.delete(i);this.tunnelPosts.delete(i);
   }
   shoreTunnel(cut){
     const roofs=new Map();
@@ -900,7 +1179,7 @@ export class Arena{
       const bottom=Math.min(M-3,Math.floor((floor-1)/C));
       for(let row=top;row<=bottom;row++){
         const i=row*N+col,mat=this.ground[i];
-        if(mat&&mat!==1&&mat!==5&&mat!==TIMBER)return false;
+        if(mat&&!diggable(mat))return false;
         if(mat)cut.push(i);
       }
     }
@@ -910,10 +1189,10 @@ export class Arena{
     this.driveVx=0;t.digging=true;t.facing=dir;t.digPitch=pitch;
     t.digSwing=(t.digSwing??0)+dt*20;
     this.diagClock+=dt;
-    if(this.diagClock<(wet?.30:.19))return true;
+    if(this.diagClock<(wet?.30:.19)+(cut.some(i=>crushable(this.ground[i]))?.10:0))return true;
     this.diagClock=0;this.digGrade=null;
     for(const i of cut){
-      const mat=this.ground[i];this.ground[i]=0;this.surfaceWear.delete(i);
+      const mat=this.ground[i];this.removeDugTile(i);
       if(this.dust.length<430&&this.trackRandom()<.25){
         this.grit(t.x+dir*4,t.y-9,-dir*40,-36);
         this.dust.at(-1).material=mat;
@@ -936,18 +1215,18 @@ export class Arena{
     const cut=[];
     for(let col=left;col<=right;col++)for(let row=top;row<=bottom;row++){
       const i=row*N+col,mat=this.ground[i];
-      if(mat&&mat!==1&&mat!==5)return false;
+      if(mat&&!diggable(mat))return false;
       if(mat)cut.push(i);
     }
     if(!cut.length)return false;
     t.digging=true;if(dir)t.facing=dir;
     t.digSwing=(t.digSwing??0)+dt*20;this.driveVx=0;
     this.trenchClock+=dt;
-    if(this.trenchClock<(wet?.25:down?.24:.12))return true;
+    if(this.trenchClock<(wet?.25:down?.24:.12)+(cut.some(i=>crushable(this.ground[i]))?.10:0))return true;
     this.trenchClock=0;this.digGrade=grade;
     const r=this.trackRandom;
     for(const i of cut){
-      const mat=this.ground[i];this.ground[i]=0;this.surfaceWear.delete(i);
+      const mat=this.ground[i];this.removeDugTile(i);
       if(this.dust.length<430&&r()<.32){
         this.grit(t.x+t.facing*6,y-4,-t.facing*(20+r()*40),-26-r()*40);
         this.dust.at(-1).material=mat;
@@ -962,23 +1241,24 @@ export class Arena{
     const col=Math.floor(front/C),top=Math.max(1,Math.floor((t.y-20)/C));
     const bottom=Math.min(M-3,Math.floor((t.y-1)/C));
     if(col<1||col>=N-1||bottom<top){this.tunnel=null;return;}
-    // Cut only a standing-height slice of exposed soil or loose rubble.
-    // Buildings and bridge supports are obstacles, not diggable materials.
+    // Cut a standing-height slice. Building material takes longer than earth.
+    let masonry=false;
     for(let row=top;row<=bottom;row++){
       const mat=this.ground[row*N+col];
-      if(mat&&mat!==1&&mat!==5){this.tunnel=null;return;}
+      if(mat&&!diggable(mat)){this.tunnel=null;return;}
+      masonry||=crushable(mat);
     }
     const job=this.tunnel?.col===col&&this.tunnel.dir===dir?this.tunnel:{col,dir,time:0};
     this.tunnel=job;t.digging=true;t.facing=dir;
     t.digSwing=(t.digSwing??0)+dt*20;
     job.time+=dt;
-    if(job.time<(wet?.23:.14))return;
+    if(job.time<(wet?.23:.14)+(masonry?.10:0))return;
     const cut=[];
     const r=this.trackRandom;
     for(let row=top;row<=bottom;row++){
       const i=row*N+col,mat=this.ground[i];
       if(!mat)continue;
-      this.ground[i]=0;this.surfaceWear.delete(i);cut.push(i);
+      this.removeDugTile(i);cut.push(i);
       if(this.dust.length<430){
         const px=dir>0?col*C-.6:(col+1)*C+.6;
         this.grit(px,row*C+2,-dir*(22+r()*37),-14-r()*42);
@@ -987,6 +1267,28 @@ export class Arena{
     }
     this.tunnel=null;
     if(cut.length){this.shoreTunnel(cut);this.terrainRev++;this.detach();}
+  }
+  crushStructure(t,front,dt){
+    const col=Math.floor(front/C),top=Math.max(1,Math.floor((t.y-14)/C));
+    const bottom=Math.min(M-3,Math.floor((t.y+4)/C));
+    if(col<1||col>=N-1){this.crushClock=0;return false;}
+    let row=top;
+    while(row<=bottom&&!crushable(this.ground[row*N+col]))row++;
+    if(!dt||row>bottom){this.crushClock=0;return row<=bottom;}
+    if(col!==this.crushColumn){this.crushClock=0;this.crushColumn=col;}
+    this.crushClock+=dt;
+    if(this.crushClock<.18)return true;
+    this.crushClock=0;
+    for(;row<=bottom;row++){
+      const i=row*N+col,material=this.ground[i];
+      if(!crushable(material))continue;
+      this.ground[i]=0;this.surfaceWear.delete(i);this.structureFires.delete(i);
+      if(this.dust.length<430){
+        this.grit(col*C+2,row*C+2,-38*this.driveDir,-28);this.dust.at(-1).material=material;
+      }
+    }
+    this.terrainRev++;this.detach();
+    return true;
   }
   grindTrack(t,dir,straining,dt){
     const r=this.trackRandom,tx=t.x+dir*(straining?13:-9),roof=t.y+6;
@@ -1043,10 +1345,12 @@ export class Arena{
     }
     this.bubbles.length=n;
   }
-  blast(x,y,type,secondary=false){
+  blast(x,y,type,secondary=false,directHit=null){
     const {radius,damage}=types[type], rad=secondary?radius*.76:radius;
     this.plume(x,y,secondary?11:26,rad, false);
+    this.blastTrees(x,y,rad);
     const cover=this.squads?this.tanks.map(t=>this.buildingCover(x,y,t)):null;
+    const chargeTouchesHull=type==='dynamite'&&!this.solid(x,y);
     const rr=rad*rad;
     let struckBuilding=false;
     for(let j=Math.max(0,Math.floor((y-rad)/C));j<=Math.min(M-1,Math.floor((y+rad)/C));j++){
@@ -1074,8 +1378,17 @@ export class Arena{
     for(const t of this.tanks){
       if(t.hp<=0)continue;
       const d=Math.hypot(t.x-x,t.y-y);
-      if(d<rad+18){
-        this.hurt(t,Math.ceil(damage*(secondary?.59:1)*Math.max(.12,1-d/(rad+18))*(cover?cover[t.id]:1)),x,y);
+      if(type==='grenade'&&t.kind==='infantry'&&t===directHit){
+        this.hurt(t,t.hp,x,y);
+      }else if(t.kind==='helicopter'&&!secondary&&(
+        t===directHit&&lethalHelicopterImpact.has(type)
+        ||chargeTouchesHull&&inHelicopterHull(t,x,y)&&cover?.[t.id]===1
+      )){
+        this.hurt(t,t.hp,x,y);
+      }else if(d<rad+18){
+        const splash=damage*(secondary?.59:1)*Math.max(.12,1-d/(rad+18))*(cover?cover[t.id]:1);
+        const grenadeInfantry=type==='grenade'&&t.kind==='infantry';
+        this.hurt(t,grenadeInfantry?Math.ceil(Math.min(54,splash*INFANTRY_GRENADE_SPLASH)):Math.ceil(splash),x,y);
       }
     }
     if(type==='dig'&&!secondary)this.blast(x,y+39,'dig',true);
@@ -1150,6 +1463,14 @@ export class Arena{
     this.flashes.push({x:t.x,y:t.y,rad:28,life:.36});
     this.plume(t.x,t.y,27,29,true);
     this.water.burst(t.x,t.y,40,r);
+    if(t.kind==='helicopter'){
+      emit('rotor',0,-11,28,2,'#b9ccd4',164,49,t.tilt);
+      emit('tail',-15,0,16,4,team,130,45,t.tilt);
+      emit('canopy',5,-4,10,6,'#98d6df',109,43);
+      emit('fuselage',0,2,16,7,team,95,31);
+      emit('skid',2,8,17,2,'#91a8b4',95,23);
+      return;
+    }
     emit('hull',-4,-5,11,6,team,126,119,t.tilt);
     emit('hull',6,-4,9,5,team,116,105,t.tilt);
     emit('turret',-1,-10,11,5,team,142,151,t.tilt);
@@ -1257,6 +1578,7 @@ export class Arena{
     this.floatTime=(this.floatTime??0)+dt;
     this.updateEffects(dt);
     this.updateFires(dt,rainAt);
+    this.updateTrees(dt,rainAt);
     this.updateRifle(dt);
     this.updateFlames(dt);
     this.updateChips(dt);
@@ -1273,9 +1595,8 @@ export class Arena{
     this.dust=this.dust.filter(d=>d.life>0&&d.y<H);
     this.shots=this.shots.flatMap(s=>{
       const oldVy=s.vy, ox=s.x,oy=s.y;
-      const rocket=s.type==='rocket',grenade=s.type==='grenade',air=s.type==='airburst'||s.type==='fireDrop';
+      const rocket=s.type==='rocket'||s.type==='heliMissile',grenade=s.type==='grenade',air=s.type==='airburst'||s.type==='fireDrop';
       s.age+=dt;if(!air){s.vx+=this.wind*(rocket?1.8:5)*dt;s.vy+=G*(rocket?.48:1)*dt;}s.x+=s.vx*dt;s.y+=s.vy*dt;
-      if(grenade&&s.age>=2.5){this.blast(s.x,s.y,'grenade');return [];}
       if(s.y>0&&this.wake.length<190){
         s.tail=(s.tail??0)+dt;
         if(s.tail>=.021){
@@ -1292,7 +1613,12 @@ export class Arena{
           this.shatterPane(x,y,s.vx);
           continue;
         }
-        if(wet||mat||this.hitUnit(x,y,s)){
+        const directHit=mat||wet&&!grenade?null:this.hitUnit(x,y,s);
+        if(s.type==='fireDrop'&&!wet&&!mat){
+          const tree=this.treeAt(x,y);
+          if(tree)this.lightTree(tree);
+        }
+        if(wet||mat||directHit){
           if(air){
             this.airImpacts.push({x,y,kind:s.type});
             if(s.type==='fireDrop'){
@@ -1302,19 +1628,32 @@ export class Arena{
             return [];
           }
           if(grenade){
+            if(directHit?.kind==='infantry'){this.blast(x,y,'grenade',false,directHit);return [];}
+            if(s.age>=2.5){this.blast(ox,oy,'grenade');return [];}
             s.x=ox;s.y=oy;
             if(wet){s.vx*=.62;s.vy*=.68;s.x=x;s.y=y+2;}
             else if(this.solid(x,oy)&&!this.solid(ox,y)){s.vx*=-.53;s.vy*=.79;}
             else {s.vy*=-.48;s.vx*=.79;if(Math.abs(s.vy)<12)s.vy=0;}
             return [s];
           }
-          this.blast(x,y,s.type);return [];
+          this.blast(x,y,s.type,false,directHit);return [];
         }
       }
+      if(grenade&&s.age>=2.5){this.blast(s.x,s.y,'grenade');return [];}
       if(s.type==='split'&&!s.child&&oldVy<0&&s.vy>=0)
         return [-66,0,66].map((v,i)=>({...s,child:true,vx:s.vx+v,vy:8+i*8}));
       return [s];
     });
+    if(this.charge){
+      this.charge.left-=dt;
+      if(this.charge.left<=1e-9){
+        const {x,y}=this.charge;this.charge=null;
+        this.endDrive();
+        // Follow the same impact and settling path as the other arcade blasts.
+        this.phase='shot';this.driveVx=0;this.quiet=0;
+        this.blast(x,y,'dynamite');
+      }
+    }
     this.collapseTunnels();
     this.chunks=this.chunks.filter(p=>{
       p.vy+=G*dt;const next=p.dy+p.vy*dt;
@@ -1353,6 +1692,7 @@ export class Arena{
     if(drivePhase)this.driveTank(this.activeUnit,dt);
     let shifting=false;
     for(const t of this.tanks){
+      if(t.kind==='helicopter'){this.rotorWash(t,dt);continue;}
       if(t.hp<=0)continue;
       if(t.kind==='infantry'&&(!t.hopping||t.vy>=0)){
         const line=this.unitWaterline(t);
@@ -1374,8 +1714,11 @@ export class Arena{
       }
       const oldX=t.x,oldY=t.y;
       const inf=t.kind==='infantry',foot=t.foot??8;
-      const floor=dx=>this.surface(t.x+dx,t.y+(inf?0:4));
       const driving=t===this.activeUnit&&drivePhase;
+      // A wheel sample inside a wall is not ground support. Otherwise the
+      // suspension can climb the wall before the front track has cut through.
+      const floor=dx=>!inf&&driving&&crushable(this.material(t.x+dx,t.y))
+        ?Infinity:this.surface(t.x+dx,t.y+(inf?0:4));
       const span=inf?3:12,cushion=1;
       const l=floor(-span),r=floor(span),mid=floor(0),land=Math.min(mid,l+cushion,r+cushion)-foot;
       const wet=this.water.at(t.x,t.y+4)>.3&&!(t.waterHop&&t.vy<0);
@@ -1424,7 +1767,7 @@ export class Arena{
     else if(this.phase==='aim'&&knockout){this.phase='rollout';this.driveDir=this.driveVx=this.quiet=0;}
 
     if(this.phase==='shot'||this.phase==='rollout'){
-      if(shifting||this.shots.length||this.bullets.length||this.burstQueue.length||this.flames.length||this.chunks.length||this.wreck.some(p=>!p.rest)||this.tanks.some(t=>t.hp>0&&t.air)||(this.phase==='rollout'&&Math.abs(this.driveVx)>1))this.quiet=0;
+      if(shifting||this.charge||this.shots.length||this.bullets.length||this.burstQueue.length||this.flames.length||this.chunks.length||this.wreck.some(p=>!p.rest)||this.tanks.some(t=>t.hp>0&&t.air&&t.kind!=='helicopter')||(this.phase==='rollout'&&Math.abs(this.driveVx)>1))this.quiet=0;
       else this.quiet+=dt;
       if(this.quiet>.66){
         const unit=this.activeUnit;

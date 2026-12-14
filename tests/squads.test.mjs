@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Arena,N,M,C,W,DRIVE_SECONDS,strikeColumns,TIMBER,SQUAD_SIZE} from '../physics.mjs';
+import {Arena,N,M,C,W,DRIVE_SECONDS,strikeColumns,TIMBER,HELIPAD,SQUAD_SIZE} from '../physics.mjs';
 const dt=1/120;
 const advance=(a,s)=>{for(let i=0;i<120*s;i++)a.step(dt);};
 function ready(a){
@@ -8,7 +8,7 @@ function ready(a){
   assert.ok(['aim','over'].includes(a.phase));
 }
 function loadFixture(){
-  const a=new Arena(42,{squads:true,water:false});
+  const a=new Arena(42,{squads:true,water:false,forest:false});
     a.ground.fill(0);a.water.seedAreas.length=0;
     const banks=[[0,346],[130,322],[240,312],[305,308],[370,322],[480,350],[512,368],[548,412],
       [586,438],[665,438],[722,390],[760,344],[810,324],[856,324],[990,324],[1040,321],[1150,310],[W,336]];
@@ -36,17 +36,18 @@ function loadFixture(){
     for(const [j,x] of xs.entries()){
       const t=a.team(i)[j];t.x=x;t.y=a.surface(x,270)-t.foot;
     }
+  for(const side of [0,1]){const h=a.team(side).at(-1);h.y=a.surface(h.x)-h.foot;}
   a.water.finish();
   return a;
 }
 const map=loadFixture;
-test('the prototype has 2 tanks and 6 infantry per side on one playable map',()=>{
+test('the prototype has 2 tanks, 6 infantry and a helicopter per side on one playable map',()=>{
   const a=map();
   for(const side of [0,1]){
-    assert.deepEqual(a.team(side).map(t=>t.kind),['tank','tank',...Array(6).fill('infantry')]);
+    assert.deepEqual(a.team(side).map(t=>t.kind),['tank','tank',...Array(6).fill('infantry'),'helicopter']);
     assert.deepEqual(a.team(side).map(t=>t.id),Array.from({length:SQUAD_SIZE},(_,i)=>side*SQUAD_SIZE+i));
     for(const t of a.team(side)){
-      assert.equal(t.shell,t.kind==='tank'?'he':'rifle');
+      assert.equal(t.shell,t.kind==='tank'?'he':t.kind==='helicopter'?'heliMissile':'rifle');
       assert.ok(Number.isFinite(t.y)&&!a.solid(t.x,t.y-6));
       assert.ok(a.solid(t.x,t.y+t.foot));
       assert.ok(a.water.at(t.x,t.y)<.15);
@@ -72,7 +73,7 @@ test('infantry move and use a grenade, bazooka or rifle within the active turn',
   for(const type of ['grenade','rocket','rifle']){
     const a=map();a.turnCursor[0]=2;const u=a.activeUnit;
     assert.equal(u.shell,'rifle');
-    assert.deepEqual(a.rounds(u),['rifle','grenade','rocket','flame']);
+    assert.deepEqual(a.rounds(u),['rifle','grenade','rocket','flame','dynamite']);
     assert.ok(a.startDrive());a.steer(1);const x=u.x;advance(a,.35);assert.ok(u.x>x);
     u.shell=type;
     const ammo=u.ammo[type];assert.ok(a.fire());assert.equal(a.phase,'shot');
@@ -110,12 +111,12 @@ test('glass breaks into shards and unsupported construction turns into collision
   a.phase='shot';ready(a);
   assert.ok(a.ground.includes(5));assert.equal(a.chunks.length,0);
 });
-test('a team only loses after all eight units are down and the wreck settles',()=>{
+test('a team only loses after all nine units are down and the wreck settles',()=>{
   const a=map();const enemy=a.team(1);
   for(const t of enemy.slice(0,-1)){t.hp=0;t.broken=true;}
   assert.equal(a.hasLostTeam(),false);
   a.startDrive();a.endDrive();ready(a);assert.equal(a.activeUnit.id,2*SQUAD_SIZE-1);
-  const last=enemy.at(-1);a.hurt(last,60,last.x,last.y);
+  const last=enemy.at(-1);a.hurt(last,last.hp,last.x,last.y);
   a.phase='shot';advance(a,.2);assert.notEqual(a.phase,'over');
   ready(a);assert.equal(a.phase,'over');assert.equal(a.winner,0);
 });
@@ -202,13 +203,13 @@ test('large squad maps randomise geometry, supported terrain and spawns by seed'
     const [[lo,hi]]=a.water.seedAreas;
     for(const side of [0,1]){
       const xs=a.team(side).map(t=>t.x).sort((x,y)=>x-y);
-      assert.equal(xs.length,8);
+      assert.equal(xs.length,SQUAD_SIZE);
       assert.ok(xs.every((x,i)=>i===0||x-xs[i-1]>=24),'there is room to tap each spawn independently');
     }
     for(const t of a.tanks){
       assert.ok(t.x>32&&t.x<W-32);
       assert.ok(t.i===0?t.x<lo:t.x>hi);
-      assert.equal(a.material(t.x,t.y+t.foot),1);
+      assert.equal(a.material(t.x,t.y+t.foot),t.kind==='helicopter'?HELIPAD:1);
       assert.ok(!a.solid(t.x,t.y-8));
       assert.equal(a.water.at(t.x,t.y),0);
     }
@@ -263,11 +264,12 @@ test('infantry cut a narrow tunnel into steep banks from either side without rem
     a.toggleDig();a.steer(-dir);advance(a,2.5);assert.ok(dir*(t.x-600)<0,'can walk back out');
   }
 });
-test('infantry climb walkable steps without digging and cannot dig through masonry',()=>{
+test('infantry climb walkable steps normally and only dig masonry in Dig mode',()=>{
   const [a,t]=digBank(1,1,4);a.steer(1);advance(a,.6);
   assert.ok(t.x>620);assert.equal(a.terrainRev,1);
-  const [b,u]=digBank(1,2);b.steer(1);advance(b,.6);b.toggleDig();advance(b,1.2);
+  const [b,u]=digBank(1,2);b.steer(1);advance(b,.6);
   assert.ok(u.x<600);assert.equal(u.digging,false);assert.equal(b.terrainRev,1);
+  b.toggleDig();advance(b,1.2);assert.ok(u.x>600);assert.ok(b.terrainRev>1);
 });
 
 test('moving left or right changes the heading and the matching shot direction',()=>{
@@ -377,7 +379,7 @@ test('squad tank tracks dig automatically with left and right movement',()=>{
 });
 
 function buildArena(){
-  const a=new Arena(42,{squads:true,water:false});a.ground.fill(0);
+  const a=new Arena(42,{squads:true,water:false,forest:false});a.ground.fill(0);
   for(let col=0;col<N;col++)for(let row=col>=75&&col<98?100:80;row<M;row++)a.ground[row*N+col]=1;
   for(const u of a.tanks){u.x=u.i?1510:170;u.y=320-u.foot;}
   a.activeUnit.x=288;a.activeUnit.y=312;
@@ -439,7 +441,7 @@ test('infantry can tunnel down and back up at an angle in either direction',()=>
     a.setDigPitch(-1);advance(a,.8);
     assert.ok(t.y<trough-7,'tunnel angles back upwards');
     assert.equal(a.material(t.x,t.y-8),0);
-    assert.equal(a.material(t.x,t.y+t.foot),1);
+    assert.equal(a.material(t.x,t.y+t.foot),t.kind==='helicopter'?HELIPAD:1);
   }
 });
 
@@ -468,7 +470,7 @@ test('tank knockouts scatter recognisable hull, tracks, barrel and road wheels',
 });
 
 function strikeMap(){
-  const a=new Arena(70,{squads:true,water:false});
+  const a=new Arena(70,{squads:true,water:false,forest:false});
   a.ground.fill(0);a.ground.fill(1,80*N);
   for(const t of a.tanks){t.x=t.i?1780+t.slot*28:110+t.slot*28;t.y=320-t.foot;}
   a.terrainRev++;a.water.finish();

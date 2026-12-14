@@ -1,4 +1,4 @@
-import {W,clamp,seeded} from './physics.mjs';
+import {W,clamp,seeded} from './physics.mjs?v=12';
 
 export const skyDrift=(wind,depth)=>wind*(depth===0?1.6:3.1);
 const wrap=(n,p)=>((n%p)+p)%p;

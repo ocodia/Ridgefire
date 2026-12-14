@@ -1,4 +1,4 @@
-import {W,H,clamp,seeded} from './physics.mjs';
+import {W,H,clamp,seeded} from './physics.mjs?v=12';
 
 const CELL=6,NX=Math.ceil(W/CELL),NY=Math.ceil(H/CELL),SIZE=NX*NY,DT=1/30;
 const field=()=>new Float32Array(SIZE);

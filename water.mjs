@@ -1,5 +1,5 @@
-import {Fluid,NX,NY,STEP} from './sloshbox/solver.mjs';
-import {burst} from './sloshbox/burst.mjs';
+import {Fluid,NX,NY,STEP} from './sloshbox/solver.mjs?v=12';
+import {burst} from './sloshbox/burst.mjs?v=12';
 
 export const WATER_WIDTH=NX,WATER_HEIGHT=NY;
 const SPACING=.65,PAD=.28;

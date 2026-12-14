@@ -1,4 +1,4 @@
-import {W,H,clamp,seeded} from './physics.mjs';
+import {W,H,clamp,seeded} from './physics.mjs?v=12';
 
 const fade=x=>{const t=clamp(x,0,1);return t*t*(3-2*t);};
 // Showers build, pass and clear. Only a sample of the visible drops is a

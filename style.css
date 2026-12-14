@@ -90,7 +90,7 @@ fieldset[hidden],.drivebar[hidden]{display:none}
 @media(max-width:520px){
  .scoreboard{padding-inline:5px;column-gap:4px}
  .tank-score{gap:3px}
- .squad,.p2 .squad{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
+ .squad,.p2 .squad{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px}
  .unit-chip{min-width:0;width:100%;max-width:none;height:27px}
 }
 @media(max-width:440px){
@@ -145,6 +145,8 @@ fieldset[hidden]{display:none!important}
 #digSlope[hidden]{display:none}
 #digSlope button{padding:0;min-height:22px;line-height:1;border-radius:5px;color:var(--active)}
 #digSlope button.is-held{color:#09151d;background:var(--active)}
+.drive-panel.flight-controls{grid-template-columns:minmax(30px,1fr) minmax(32px,1fr) minmax(30px,1fr) minmax(92px,2.3fr) minmax(55px,1.35fr)}
+#flightKeys{display:flex;gap:3px}#flightKeys[hidden],#flightReadout[hidden]{display:none}#flightKeys button{touch-action:none;flex:1;padding-inline:3px;font-size:11px}#flightReadout{grid-column:1/-1;grid-row:2;font-size:11px;color:var(--muted)}
 .drive-panel.tank-controls{grid-template-columns:minmax(34px,1fr) minmax(36px,1fr) minmax(34px,1fr) 39px 48px 65px}
 
 #strikeDeck{grid-template-columns:minmax(84px,124px) minmax(110px,1fr) minmax(60px,87px)}
@@ -165,6 +167,11 @@ fieldset[hidden]{display:none!important}
 .settings-panel{position:absolute;inset-inline-end:0;bottom:calc(100% + 8px);min-width:148px;display:grid;gap:4px;padding:5px;background:#101c29;border:1px solid #384d5e;border-radius:8px;box-shadow:0 8px 22px #050912b0}
 .settings-panel button{text-align:start;padding-inline:10px}
 .settings-panel button:hover{border-color:#547181}
+.turn-setting{padding-inline:8px;white-space:nowrap}
+#turnLength{width:100%;min-height:44px;padding:6px 8px;font:inherit;font-size:16px;color:inherit;background:#182634;border:1px solid var(--line);border-radius:8px}
+#reloadGameStatus{display:block;max-width:165px;padding:4px 8px;color:var(--muted)}
+#reloadGameStatus[hidden]{display:none}
+#turnLengthHint{color:var(--muted);margin-bottom:5px}
 
 #gpuScene{position:absolute;inset:0;pointer-events:none}
 #gpuScene[hidden]{display:none}

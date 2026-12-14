@@ -10,8 +10,8 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
-<link rel="stylesheet" href="./style.css">
-<script type="module" src="./game.mjs"></script>
+<link rel="stylesheet" href="./style.css?v=12">
+<script type="module" src="./game.mjs?v=12"></script>
 </head>
 <body>
 <main>
@@ -66,6 +66,11 @@
           <button id="hop" type="button" title="Hop (Up arrow or W)" aria-keyshortcuts="ArrowUp W">HOP</button>
           <button id="swimDown" type="button" title="Hold to dive (Down arrow or S)" aria-keyshortcuts="ArrowDown S" hidden>DIVE</button>
         </div>
+        <div id="flightKeys" hidden aria-label="Helicopter altitude controls">
+          <button id="flightUp" type="button" aria-label="Rise" title="Hold to rise (Up or W)">RISE</button>
+          <button id="flightDown" type="button" aria-label="Descend" title="Hold to descend (Down or S)">DOWN</button>
+        </div>
+        <output id="flightReadout" hidden aria-label="Helicopter fuel"></output>
         <div id="digSlope" hidden aria-label="Tunnel slope">
           <button id="digUp" type="button" aria-label="Dig upwards" title="Hold to angle the tunnel up">↗</button>
           <button id="digDown" type="button" aria-label="Dig downwards" title="Hold to angle the tunnel down">↘</button>
@@ -80,7 +85,12 @@
       <details id="settings">
         <summary><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12M5 2v4m6 0v4m-5 0v4"/></svg>Settings</summary>
         <div class="settings-panel" role="group" aria-label="Settings">
+          <label class="turn-setting" for="turnLength">Turn time (seconds)</label>
+          <input id="turnLength" type="number" min="10" max="120" step="1" value="30" inputmode="numeric" aria-describedby="turnLengthHint">
+          <small class="turn-setting" id="turnLengthHint">10–120s · applies next turn</small>
           <button id="reset" type="button">New map</button>
+          <button id="reloadGame" type="button" aria-describedby="reloadGameStatus">Reload latest build</button>
+          <small id="reloadGameStatus" role="status" hidden></small>
           <button id="sound" type="button" aria-pressed="false">Sound off</button>
           <button id="fullscreen" type="button" aria-pressed="false" hidden>Fullscreen</button>
         </div>

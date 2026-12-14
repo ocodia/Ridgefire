@@ -1,13 +1,32 @@
 const root = new URL('./', self.location.href);
-const key = 'ridgefire-webgpu-v1-' + root.pathname;
-const assets = ['./','./index.html','./style.css','./game.mjs','./gpu-scene.mjs','./gpu-scene.wgsl','./atmosphere.mjs','./sky.mjs','./rain.mjs','./physics.mjs','./water.mjs','./sloshbox/solver.mjs','./sloshbox/units.mjs','./sloshbox/burst.mjs','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png'].map(p => new URL(p,root).href);
-self.addEventListener('install', e => e.waitUntil(caches.open(key).then(cache => cache.addAll(assets))));
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('ridgefire-waterline-') && k.endsWith('-' + root.pathname) && k !== key).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+const key = 'ridgefire-webgpu-v12-' + root.pathname;
+const assets = ['./','./index.html','./style.css?v=12','./game.mjs?v=12','./motion-input.mjs?v=12','./gpu-scene.mjs?v=12','./gpu-scene.wgsl?v=12','./atmosphere.mjs?v=12','./sky.mjs?v=12','./rain.mjs?v=12','./physics.mjs?v=12','./water.mjs?v=12','./sloshbox/solver.mjs?v=12','./sloshbox/units.mjs?v=12','./sloshbox/burst.mjs?v=12','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png'].map(p => new URL(p,root).href);
+
+self.addEventListener('install', e => e.waitUntil((async () => {
+  const cache = await caches.open(key);
+  await cache.addAll(assets.map(url => new Request(url, {cache:'reload'})));
+  await self.skipWaiting();
+})()));
+
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  const keys = await caches.keys();
+  await Promise.all(keys.filter(k => /^ridgefire-(?:waterline|webgpu)-v\d+-/.test(k) && k.replace(/^ridgefire-(?:waterline|webgpu)-v\d+-/, '') === root.pathname && k !== key).map(k => caches.delete(k)));
+  await self.clients.claim();
+})()));
+
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || !e.request.url.startsWith(root.href)) return;
-  if (e.request.mode === 'navigate') {
-    e.respondWith(fetch(e.request).catch(() => caches.open(key).then(cache => cache.match(root.href))));
-  } else if (assets.includes(e.request.url)) {
-    e.respondWith(caches.open(key).then(cache => cache.match(e.request).then(found => found || fetch(e.request))));
-  }
+  const navigation = e.request.mode === 'navigate';
+  if (!navigation && !assets.includes(e.request.url)) return;
+  e.respondWith((async () => {
+    try {
+      // Fetch current files on a load. The installed files are only an offline fallback.
+      return await fetch(e.request, {cache:'no-cache'});
+    } catch (error) {
+      const cache = await caches.open(key);
+      const offline = await cache.match(navigation ? root.href : e.request);
+      if (offline) return offline;
+      throw error;
+    }
+  })());
 });
