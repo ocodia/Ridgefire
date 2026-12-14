@@ -3,6 +3,51 @@ const $=id=>document.getElementById(id);
 const canvas=$('field'),ctx=canvas.getContext('2d',{alpha:false});
 const terrain=document.createElement('canvas'), backdrop=document.createElement('canvas');
 for(const c of [terrain,backdrop]){c.width=W;c.height=H;}
+const liquid=document.createElement('canvas'),cloud=document.createElement('canvas');
+liquid.width=N;liquid.height=M;cloud.width=24;cloud.height=24;
+const wet=liquid.getContext('2d'),cloudCtx=cloud.getContext('2d'),pixels=wet.createImageData(N,M);
+const glow=cloudCtx.createRadialGradient(12,12,1,12,12,12);
+glow.addColorStop(0,'#d5e6de');glow.addColorStop(.37,'#aebfcaac');glow.addColorStop(1,'#8093a000');
+cloudCtx.fillStyle=glow;cloudCtx.fillRect(0,0,24,24);
+let wetRev=-1;
+function paintWater(a){
+  const water=a.water,w=water.fill;
+  if(wetRev!==water.rev){
+    for(let i=0;i<w.length;i++){
+      const b=i*4,m=w[i];
+      if(m<.035||a.ground[i]){pixels.data[b+3]=0;continue;}
+      const edge=i<N||w[i-N]<.26;
+      pixels.data[b]=edge?105:24;pixels.data[b+1]=edge?229:130;pixels.data[b+2]=edge?217:158;
+      pixels.data[b+3]=Math.min(220,64+205*m);
+    }
+    wet.putImageData(pixels,0,0);wetRev=water.rev;
+  }
+  ctx.save();ctx.imageSmoothingEnabled=false;
+  ctx.drawImage(liquid,0,0,W,H);ctx.fillStyle='#94f5e7';
+  for(const p of water.spray){
+    const size=p.mass>.55?4:p.mass>.33?3:2;
+    ctx.globalAlpha=Math.min(.94,.54+p.mass*.45);ctx.fillRect(Math.round(p.x),Math.round(p.y),size,size);
+  }
+  ctx.restore();
+}
+function paintAir(a){
+  ctx.save();
+  if(!reduced.matches){
+    ctx.strokeStyle='#b7d7d6';
+    for(const p of a.wake){
+      const k=1-p.life/.38;
+      ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.globalAlpha=.34*(1-k);ctx.lineWidth=1;
+      ctx.beginPath();ctx.ellipse(0,0,2+k*3,3+k*10,0,Math.PI*.48,Math.PI*1.52);ctx.stroke();ctx.restore();
+    }
+  }
+  ctx.imageSmoothingEnabled=false;
+  for(const p of a.smoke){
+    const k=1-p.life/p.max, size=p.size+24*k;
+    ctx.globalAlpha=Math.min(.45,k*2.7)*(1-k);
+    ctx.drawImage(cloud,Math.round(p.x-size/2),Math.round(p.y-size/2),Math.round(size),Math.round(size));
+  }
+  ctx.restore();
+}
 const rock=terrain.getContext('2d'),sky=backdrop.getContext('2d');
 const colours=['#65f1da','#ff91ae'];
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
@@ -54,7 +99,7 @@ function drawTerrain(){
   }
 }
 function tank(t,active){
-  if(t.y>=H+23)return;
+  if(t.broken||t.y>=H+23)return;
   const colour=t.hp?colours[t.i]:'#82939b', a=t.angle*Math.PI/180;
   ctx.save();ctx.translate(t.x,t.y);
   ctx.save();ctx.rotate(t.tilt);
@@ -81,17 +126,23 @@ function paint(now){
   ctx.drawImage(terrain,0,0);
   ctx.fillStyle='#447583';for(const b of arena.chunks)for(const [x,y] of b.cells)ctx.fillRect(x,y+b.dy,C,C);
   const a=arena, t=a.tanks[a.player];
+  paintWater(a);paintAir(a);
   if(a.phase==='aim'){
     const s=a.launch(t);ctx.fillStyle=colours[a.player];
     for(let i=1;i<=6;i++){
       const d=i*.055, x=s.x+s.vx*d+2.5*a.wind*d*d,y=s.y+s.vy*d+G*.5*d*d;
-      if(a.solid(x,y))break;
+      if(a.solid(x,y)||a.water.at(x,y)>.4)break;
       ctx.globalAlpha=1-i*.125;
       ctx.beginPath();ctx.arc(x,y,3,0,Math.PI*2);ctx.fill();
     }
     ctx.globalAlpha=1;
   }
   for(const p of a.tanks)tank(p,p===t&&(a.phase==='aim'||a.phase==='drive'));
+  for(const p of a.wreck){
+    if(p.gone)continue;
+    ctx.save();ctx.translate(Math.round(p.x),Math.round(p.y));ctx.rotate(p.angle);
+    ctx.fillStyle=p.colour;ctx.fillRect(-p.w/2,-p.h/2,p.w,p.h);ctx.restore();
+  }
   for(const b of trails){ctx.globalAlpha=b.life/.38;ctx.fillStyle='#ffd48d';ctx.fillRect(b.x,b.y,3,3);}
   ctx.globalAlpha=1;
   for(const s of a.shots){ctx.fillStyle='#ffb470';ctx.fillRect(s.x-4,s.y-4,8,8);ctx.fillStyle='#fff4d1';ctx.fillRect(s.x-2,s.y-2,4,4);}
@@ -141,12 +192,12 @@ function hud(){
     controls();$('turn').textContent='Player '+(arena.player+1)+' to aim';$('tip').textContent='Pass the phone to P'+(arena.player+1)+'.';
     $('result').hidden=true;
   }else if(driving){
-    $('turn').textContent='Player '+(arena.player+1)+' driving';$('tip').textContent='Hold a direction. Watch the drop.';
+    $('turn').textContent='Player '+(arena.player+1)+' driving';$('tip').textContent='Hold a direction. Deep water slows your tracks.';
     $('driveLeft').focus({preventScroll:true});
   }else if(arena.phase==='rollout'){
     $('turn').textContent='Drive ended';$('tip').textContent='Waiting for the tank to settle…';
   }else if(arena.phase==='shot'){
-    $('turn').textContent='Shot away';$('tip').textContent='Waiting for the dust to settle…';
+    $('turn').textContent='Shot away';$('tip').textContent='Waiting for the splash and debris to settle…';
   }else{
     const winner=arena.tanks.find(t=>t.hp>0);
     if(winner){wins[winner.i]++;document.documentElement.style.setProperty('--active',colours[winner.i]);$('wins'+(winner.i+1)).textContent='·'+wins[winner.i];}
@@ -157,7 +208,7 @@ function hud(){
   }
 }
 function reset(next=seed+1){
-  seed=next>>>0;arena=new Arena(seed);arena.player=starter;rev=-1;prevPhase='';prevPlayer=-1;trails=[];drawBackdrop();hud();
+  seed=next>>>0;arena=new Arena(seed);arena.player=starter;rev=-1;wetRev=-1;prevPhase='';prevPlayer=-1;trails=[];drawBackdrop();hud();
 }
 $('angle').addEventListener('input',e=>{arena.tanks[arena.player].angle=Number(e.target.value);$('angleValue').value=e.target.value+'°';});
 $('power').addEventListener('input',e=>{arena.tanks[arena.player].power=Number(e.target.value);$('powerValue').value=e.target.value+'%';});

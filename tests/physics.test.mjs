@@ -55,7 +55,7 @@ test('120 varied shots resolve without locking turns or producing invalid state'
 });
 
 function driveArena(profile=()=>296){
-  const a=new Arena(921);
+  const a=new Arena(921,{water:false});
   a.ground.fill(0);
   for(let x=0;x<N;x++){
     for(let y=Math.ceil(profile(x*C)/C);y<M;y++)a.ground[y*N+x]=1;

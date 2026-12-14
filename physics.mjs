@@ -1,3 +1,4 @@
+import {Water} from './water.mjs';
 export const W=960,H=512,C=4,N=W/C,M=H/C,G=218;
 export const DRIVE_SECONDS=3;
 export const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
@@ -11,9 +12,13 @@ export function seeded(seed){
   return ()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};
 }
 export class Arena{
-  constructor(seed){
+  constructor(seed, {water=true}={}){
     this.rand=seeded(seed); this.ground=new Uint8Array(N*M);
-    this.chunks=[];this.dust=[];this.flashes=[];this.shots=[];
+
+    this.chunks=[];this.dust=[];this.flashes=[];this.shots=[];this.smoke=[];this.wake=[];this.wreck=[];
+    this.water=new Water(N,M,C,this.ground);this.waterGroundRev=0;
+    this.fx=seeded(seed^0xacef1238);
+
     this.terrainRev=0;this.wind=this.nextWind();this.phase='aim';this.player=0;
     const r=this.rand, a=r()*6.28,b=r()*6.28,d=r()*6.28;
     const spawns=[115+r()*120,725+r()*120];
@@ -25,6 +30,23 @@ export class Arena{
         y=290+q*(y-290);
       }
       for(let j=Math.floor(y/C);j<M;j++)this.ground[j*N+x]=1;
+    }
+    if(water){
+      const count=r()<.51?1:2;
+      for(let k=0;k<count;k++){
+        const cx=count===1?480+(r()-.5)*100:370+k*220+(r()-.5)*28;
+        const half=(count===1?92:48)+r()*23, level=78+Math.floor(r()*10),depth=9+Math.floor(r()*13);
+        const left=Math.floor((cx-half)/C),right=Math.floor((cx+half)/C);
+        for(let x=left-8;x<=right+8;x++){
+          const old=this.surface(x*C)/C;
+          const q=clamp((x-left)/(right-left),0,1);
+          const bank=x<left?left-x:x>right?x-right:0;
+          const shape=level-2+Math.round(Math.sin(Math.PI*q)**.85*depth);
+          const row=bank?Math.round(shape+(old-shape)*bank/8):shape;
+          for(let y=0;y<M;y++)this.ground[y*N+x]=y>=row?1:0;
+        }
+        this.water.pool(left,right,level);
+      }
     }
     this.tanks=spawns.map((x,i)=>({x,y:this.surface(x)-8,vy:0,hp:100,i,angle:54,power:68,shell:'he',ammo:{dig:2,split:2},air:false,tilt:0}));
   }
@@ -80,7 +102,8 @@ export class Arena{
       // Soft climbs slow the tracks. Steep slopes pull the tank downhill.
       const speed=clamp(90+dir*grade*1.9,38,105);
       const slip=Math.abs(grade)>22?Math.sign(grade)*39:0;
-      const target=dir*speed+(this.phase==='drive'?slip:0);
+      const wet=this.water.at(t.x,t.y+3)>.23;
+      const target=dir*speed*(wet?.34:1)+(this.phase==='drive'?slip:0);
       const change=(dir?370:480)*dt;
       this.driveVx+=clamp(target-this.driveVx,-change,change);
     }
@@ -103,6 +126,8 @@ export class Arena{
   }
   blast(x,y,type,secondary=false){
     const {radius,damage}=types[type], rad=secondary?radius*.76:radius;
+    this.water.burst(x,y,rad*1.37,this.fx);
+    this.plume(x,y,secondary?11:26,rad, false);
     const rr=rad*rad;
     for(let j=Math.max(0,Math.floor((y-rad)/C));j<=Math.min(M-1,Math.floor((y+rad)/C));j++){
       for(let i=Math.max(0,Math.floor((x-rad)/C));i<=Math.min(N-1,Math.floor((x+rad)/C));i++){
@@ -117,10 +142,74 @@ export class Arena{
     for(const t of this.tanks){
       if(t.hp<=0)continue;
       const d=Math.hypot(t.x-x,t.y-y);
-      if(d<rad+18)t.hp=Math.max(0,t.hp-Math.ceil(damage*(secondary?.59:1)*Math.max(.12,1-d/(rad+18))));
+      if(d<rad+18){
+        t.hp=Math.max(0,t.hp-Math.ceil(damage*(secondary?.59:1)*Math.max(.12,1-d/(rad+18))));
+        if(!t.hp)this.breakTank(t,x,y);
+      }
     }
     if(type==='dig'&&!secondary)this.blast(x,y+39,'dig',true);
     else this.detach();
+  }
+  plume(x,y,count,radius,fire=false){
+    const r=this.fx;
+    for(let i=0;i<count&&this.smoke.length<180;i++){
+      const a=r()*Math.PI*2,k=r(),life=1+r()*1.25;
+      this.smoke.push({x:x+Math.cos(a)*k*radius*.15,y:y+Math.sin(a)*k*radius*.15,
+        vx:Math.cos(a)*(16+67*k),vy:Math.sin(a)*34-31-34*k,
+        size:4+r()*12,life,max:life,spin:r()*8,fire});
+    }
+  }
+  breakTank(t,x=t.x,y=t.y){
+    if(t.broken)return;
+    t.broken=true;
+    if(t.y>=H+8||t.x<0||t.x>=W)return;
+    const r=this.fx;
+    this.flashes.push({x:t.x,y:t.y,rad:28,life:.36});
+    this.plume(t.x,t.y,27,29,true);
+    this.water.burst(t.x,t.y,40,r);
+    for(let i=0;i<18;i++){
+      const dir=t.x-x,k=r();
+      this.wreck.push({x:t.x+(r()-.5)*17,y:t.y-3-r()*7,vx:(r()-.5)*245+clamp(dir*1.8,-52,52),
+        vy:-48-k*158,angle:r()*6.28,spin:(r()-.5)*13,w:3+r()*8,h:2+r()*5,
+        colour:i%4===0?'#bdd4d5':i%3===0?'#344653':t.i?'#e97f9d':'#62c9bb',age:0,rest:false});
+    }
+  }
+  updateEffects(dt){
+    for(const p of this.smoke){
+      p.life-=dt;p.spin+=dt*2.6;
+      p.vx+=(this.wind*.7+Math.sin(p.spin)*19-p.vx*.88)*dt;
+      p.vy+=(-15-p.vy*.79)*dt;
+      const x=p.x+p.vx*dt,y=p.y+p.vy*dt;
+      if(!this.solid(x,y)){p.x=x;p.y=y;}else p.vx*=-.28;
+    }
+    this.smoke=this.smoke.filter(p=>p.life>0);
+    for(const p of this.wake){
+      p.life-=dt;p.x+=this.wind*dt*.6;p.y+=p.buoy*dt;
+    }
+    this.wake=this.wake.filter(p=>p.life>0);
+    for(const p of this.wreck){
+      if(p.rest)continue;
+      const wet=this.water.at(p.x,p.y)>.45;
+      p.age+=dt;p.vy=(p.vy+G*(wet?.36:1)*dt)*Math.exp(-(wet?4:.13)*dt);
+      if(wet)p.vx*=Math.exp(-4*dt);
+      const x=clamp(p.x+p.vx*dt,2,W-2),y=p.y+p.vy*dt;
+      if(!this.solid(x,p.y))p.x=x;
+      else p.vx*=-.36;
+      if(x<=2||x>=W-2)p.vx*=-.42;
+      if(!this.solid(p.x,y+2))p.y=y;
+      else if(p.vy>0){
+        if(p.vy<27&&Math.abs(p.vx)<20){p.rest=true;p.vx=p.vy=0;}
+        else {p.vy*=-.35;p.vx*=.62;p.spin*=.69;}
+      }else p.vy=0;
+      p.angle+=p.spin*dt;
+      if(p.y>H+18){p.gone=true;p.rest=true;}
+      if(p.age>6&&!p.rest){
+        const floor=this.surface(p.x,p.y);
+        if(Number.isFinite(floor))p.y=floor-3;
+        else p.gone=true;
+        p.rest=true;
+      }
+    }
   }
   grit(x,y,vx,vy){
     const r=this.rand;
@@ -161,6 +250,7 @@ export class Arena{
   }
   step(dt){
     if(this.phase==='over')return;
+    this.updateEffects(dt);
     for(const f of this.flashes)f.life-=dt;
     this.flashes=this.flashes.filter(f=>f.life>0);
     for(const d of this.dust){
@@ -174,11 +264,18 @@ export class Arena{
     this.shots=this.shots.flatMap(s=>{
       const oldVy=s.vy, ox=s.x,oy=s.y;
       s.age+=dt;s.vx+=this.wind*5*dt;s.vy+=G*dt;s.x+=s.vx*dt;s.y+=s.vy*dt;
+      if(s.y>0&&this.wake.length<190){
+        s.tail=(s.tail??0)+dt;
+        if(s.tail>=.021){
+          s.tail=0;const a=Math.atan2(s.vy,s.vx);
+          this.wake.push({x:s.x-Math.cos(a)*8,y:s.y-Math.sin(a)*8,a,life:.38,buoy:-7});
+        }
+      }
       if(s.x < -40||s.x>W+40||s.y>H+30||s.age>9)return [];
       const slices=Math.max(1,Math.ceil(Math.hypot(s.x-ox,s.y-oy)/2));
       for(let i=1;i<=slices;i++){
         const x=ox+(s.x-ox)*i/slices,y=oy+(s.y-oy)*i/slices;
-        if(this.solid(x,y)||this.tanks.some(t=>t.hp>0&&(t.i!==s.owner||s.age>.2)&&Math.hypot(t.x-x,t.y-4-y)<15)){
+        if(this.water.at(x,y)>.40||this.solid(x,y)||this.tanks.some(t=>t.hp>0&&(t.i!==s.owner||s.age>.2)&&Math.hypot(t.x-x,t.y-4-y)<15)){
           this.blast(x,y,s.type);return [];
         }
       }
@@ -215,7 +312,9 @@ export class Arena{
       const driving=t.i===this.player&&(this.phase==='drive'||this.phase==='rollout');
       const span=driving?12:9, cushion=driving?0:4;
       const l=floor(-span),r=floor(span),mid=floor(0),land=Math.min(mid,l+cushion,r+cushion)-8;
-      t.vy+=G*1.43*dt;
+      const wet=this.water.at(t.x,t.y+4)>.3;
+      t.vy+=G*(wet?.54:1.43)*dt;
+      if(wet)t.vy*=Math.exp(-3.5*dt);
       const y=t.y+t.vy*dt;
       if(y>=land){
         if(t.air&&t.vy>123)t.hp=Math.max(0,t.hp-Math.round((t.vy-105)*.19));
@@ -230,9 +329,12 @@ export class Arena{
       }else{t.y=y;t.air=true;}
       if(t.y>H+32)t.hp=0;
     }
+    for(const t of this.tanks)if(!t.hp)this.breakTank(t);
+    if(this.waterGroundRev!==this.terrainRev){this.water.terrainChanged();this.waterGroundRev=this.terrainRev;}
+    this.water.step(dt,(x,y)=>this.solid(x,y));
     if(this.phase==='drive'&&!this.tanks[this.player].hp)this.endDrive();
     if(this.phase==='shot'||this.phase==='rollout'){
-      if(this.shots.length||this.chunks.length||this.tanks.some(t=>t.hp>0&&t.air)||(this.phase==='rollout'&&Math.abs(this.driveVx)>1))this.quiet=0;
+      if(this.shots.length||this.chunks.length||this.wreck.some(p=>!p.rest)||this.tanks.some(t=>t.hp>0&&t.air)||(this.phase==='rollout'&&Math.abs(this.driveVx)>1))this.quiet=0;
       else this.quiet+=dt;
       if(this.quiet>.66){
         if(this.tanks.some(t=>t.hp<=0)){this.phase='over';return;}

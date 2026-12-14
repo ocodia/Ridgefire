@@ -18,3 +18,9 @@ The terrain is a 2D cell grid. An explosion erases cells; ground disconnected fr
 - To run locally, start `python3 -m http.server 8000` here, then visit `http://localhost:8000/`. Don't double-click `index.html`: the browser needs HTTP to load modules and a secure context (HTTPS or localhost) for offline caching.
 - Run `node --test tests/*.test.mjs` for the physics checks (Node 20+).
 - If you change cached assets, bump the cache name in `sw.js`.
+
+## Waterline experiment
+
+Two local players, as before. Pick **Drive** to spend your turn moving, or pick a shell and fire. A new map puts one or two seeded lakes between the tanks. Deep water drags on the tracks; getting across depends on the banks and what the previous shots have left behind. A hit in or near a lake throws droplets, and water can flow into a new crater or through a broken bank. Shell wake rings and curling smoke are stylised arcade effects. When a tank breaks apart, the winner is shown after the solid pieces come to rest.
+
+This branch is a lightweight Canvas 2D experiment, not Sloshbox’s WebGPU solver. It keeps a local mass grid for water with separate airborne droplets. No build step or network dependency is needed. To run locally: python3 -m http.server 8001 --bind 127.0.0.1 (then open http://127.0.0.1:8001/). Run the tests with node --test tests/*.test.mjs.
