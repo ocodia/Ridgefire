@@ -88,3 +88,21 @@ test('infantry can enter the ground floor through the left doorway',()=>{
   assert.ok(t.x>852&&t.x<888);
   assert.ok(t.y>315&&t.hp>0);
 });
+
+test('infantry can walk past a friendly tank in either direction but not an enemy tank',()=>{
+  for(const side of [0,1])for(const friendly of [true,false]){
+    const a=map(),dir=side?-1:1;
+    a.player=side;a.turnCursor[side]=2;
+    const soldier=a.activeUnit,tank=a.team(friendly?side:1-side)[0];
+    // Open, level ground rules out bank or building contact.
+    a.ground.fill(0);
+    for(let y=300/C;y<M;y++)a.ground.fill(1,y*N,(y+1)*N);
+    for(const t of a.tanks){t.x=t.i?1110:80;t.y=300-t.foot;}
+    soldier.x=300;tank.x=soldier.x+dir*36;
+    a.terrainRev++;
+    assert.ok(a.startDrive());a.steer(dir);advance(a,.82);
+    assert.equal(tank.x,300+dir*36);
+    if(friendly)assert.ok(dir*(soldier.x-tank.x)>18);
+    else assert.ok(dir*(tank.x-soldier.x)>=18);
+  }
+});

@@ -289,7 +289,7 @@ export class Arena{
       if(step>8||t.air){this.driveVx=0;return;}
       t.y-=step;
     }
-    if(this.tanks.some(o=>o!==t&&o.hp>0&&Math.abs(x-o.x)<(o.kind==='tank'?19:8)&&Math.abs(x-o.x)<Math.abs(t.x-o.x)&&Math.abs(t.y-o.y)<13)){
+    if(this.tanks.some(o=>o!==t&&o.hp>0&&!(o.i===t.i&&o.kind==='tank')&&Math.abs(x-o.x)<(o.kind==='tank'?19:8)&&Math.abs(x-o.x)<Math.abs(t.x-o.x)&&Math.abs(t.y-o.y)<13)){
       this.driveVx=0;return;
     }
     t.roll=(t.roll??0)+x-t.x;t.x=x;
