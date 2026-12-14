@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Vapour,vapourGrid} from '../atmosphere.mjs';
+const {width:w,height:h,dt}=vapourGrid;
+function centre(air){
+  let sum=0,x=0,y=0;
+  for(let i=0;i<air.d.length;i++){const a=air.d[i];sum+=a;x+=(i%w)*a;y+=Math.floor(i/w)*a;}
+  return {x:x/sum,y:y/sum,sum};
+}
+test('warm vapour rises, drifts downwind and fades',()=>{
+  const air=new Vapour();air.deposit(78,55,2,2,0,0,3);
+  const before=centre(air);
+  for(let i=0;i<45;i++)air.step(6,i*dt);
+  const after=centre(air);
+  assert.ok(after.x>before.x+3);
+  assert.ok(after.y<before.y-2);
+  assert.ok(after.sum>0&&after.sum<before.sum);
+});
+test('a solid wall blocks density rather than letting the field leak through',()=>{
+  const air=new Vapour();
+  for(let y=0;y<h;y++)air.solid[y*w+80]=1;
+  for(let i=0;i<50;i++){air.deposit(78,55,.2,.2,3,0,2);air.step(7,i*dt);}
+  assert.ok(centre(air).sum>0);
+  for(let y=0;y<h;y++)for(let x=80;x<w;x++)assert.equal(air.d[y*w+x],0);
+});

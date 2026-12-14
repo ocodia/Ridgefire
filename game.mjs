@@ -1,15 +1,15 @@
+import {Rain} from './rain.mjs';
+import {Atmosphere} from './atmosphere.mjs';
+import {Sky} from './sky.mjs';
 import {WATER_WIDTH,WATER_HEIGHT} from './water.mjs';
 import {Arena,W,H,C,N,M,G,types,seeded,clamp} from './physics.mjs';
 const $=id=>document.getElementById(id);
 const canvas=$('field'),ctx=canvas.getContext('2d',{alpha:false});
 const terrain=document.createElement('canvas'), backdrop=document.createElement('canvas');
 for(const c of [terrain,backdrop]){c.width=W;c.height=H;}
-const liquid=document.createElement('canvas'),cloud=document.createElement('canvas');
-liquid.width=2*WATER_WIDTH;liquid.height=2*WATER_HEIGHT;cloud.width=24;cloud.height=24;
-const wet=liquid.getContext('2d'),cloudCtx=cloud.getContext('2d'),pixels=wet.createImageData(liquid.width,liquid.height);
-const glow=cloudCtx.createRadialGradient(12,12,1,12,12,12);
-glow.addColorStop(0,'#d5e6de');glow.addColorStop(.37,'#aebfcaac');glow.addColorStop(1,'#8093a000');
-cloudCtx.fillStyle=glow;cloudCtx.fillRect(0,0,24,24);
+const liquid=document.createElement('canvas');
+liquid.width=2*WATER_WIDTH;liquid.height=2*WATER_HEIGHT;
+const wet=liquid.getContext('2d'),pixels=wet.createImageData(liquid.width,liquid.height);
 let wetRev=-1;
 function paintWater(a){
   const w=a.water;
@@ -44,28 +44,10 @@ function paintSpray(a){
   }
   ctx.restore();
 }
-function paintAir(a){
-  ctx.save();
-  if(!reduced.matches){
-    ctx.strokeStyle='#b7d7d6';
-    for(const p of a.wake){
-      const k=1-p.life/.38;
-      ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.globalAlpha=.34*(1-k);ctx.lineWidth=1;
-      ctx.beginPath();ctx.ellipse(0,0,2+k*3,3+k*10,0,Math.PI*.48,Math.PI*1.52);ctx.stroke();ctx.restore();
-    }
-  }
-  ctx.imageSmoothingEnabled=false;
-  for(const p of a.smoke){
-    const k=1-p.life/p.max, size=p.size+24*k;
-    ctx.globalAlpha=Math.min(.45,k*2.7)*(1-k);
-    ctx.drawImage(cloud,Math.round(p.x-size/2),Math.round(p.y-size/2),Math.round(size),Math.round(size));
-  }
-  ctx.restore();
-}
 const rock=terrain.getContext('2d'),sky=backdrop.getContext('2d');
 const colours=['#65f1da','#ff91ae'];
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-let arena, rev, prevPhase, prevPlayer, wins=[0,0],seed=0, starter=0, trails=[],sound=false,audio;
+let arena, rev, prevPhase, prevPlayer, wins=[0,0],seed=0, starter=0, atmosphere,highSky,rain,sound=false,audio;
 function drawBackdrop(){
   const r=seeded(seed^0x995ed),g=sky.createLinearGradient(0,0,0,H);
   g.addColorStop(0,'#0d1728');g.addColorStop(.49,'#172e42');g.addColorStop(1,'#284d54');
@@ -81,7 +63,7 @@ function drawBackdrop(){
     }
     sky.lineTo(W,H);sky.closePath();sky.fillStyle=['#1b3147','#203a4b','#254550'][k];sky.fill();
   }
-  sky.strokeStyle='#c9fff219';sky.lineWidth=1;
+  sky.strokeStyle='#c9fff209';sky.lineWidth=1;
   for(let x=0;x<W;x+=48){sky.beginPath();sky.moveTo(x,0);sky.lineTo(x,H);sky.stroke();}
   for(let y=16;y<H;y+=48){sky.beginPath();sky.moveTo(0,y);sky.lineTo(W,y);sky.stroke();}
 }
@@ -128,20 +110,16 @@ function tank(t,active){
   ctx.restore();
   if(t.hp){ctx.fillStyle=colour;ctx.font='bold 17px monospace';ctx.textAlign='center';ctx.fillText(active?'▼ P'+(t.i+1):'P'+(t.i+1),t.x,t.y-36);}
 }
-function paint(now){
+function paint(){
   if(rev!==arena.terrainRev){drawTerrain();rev=arena.terrainRev;}
   ctx.drawImage(backdrop,0,0);
-  const drift=reduced.matches?0:now*.022*arena.wind;
-  ctx.fillStyle='#ffe7bd4f';
-  for(let i=0;i<21;i++){
-    const x=((i*137+drift)%W+W)%W, y=36+(i*31)%162;
-    ctx.fillRect(x,y,4+Math.abs(arena.wind)*2,1.1);
-  }
+  highSky.paint(ctx);
   paintWater(arena);
   ctx.drawImage(terrain,0,0);
   ctx.fillStyle='#447583';for(const b of arena.chunks)for(const [x,y] of b.cells)ctx.fillRect(x,y+b.dy,C,C);
   const a=arena, t=a.tanks[a.player];
-  paintAir(a);paintSpray(a);
+  if(!reduced.matches)atmosphere.paint(ctx);
+  paintSpray(a);
   if(a.phase==='aim'){
     const s=a.launch(t);ctx.fillStyle=colours[a.player];
     for(let i=1;i<=6;i++){
@@ -158,8 +136,12 @@ function paint(now){
     ctx.save();ctx.translate(Math.round(p.x),Math.round(p.y));ctx.rotate(p.angle);
     ctx.fillStyle=p.colour;ctx.fillRect(-p.w/2,-p.h/2,p.w,p.h);ctx.restore();
   }
-  for(const b of trails){ctx.globalAlpha=b.life/.38;ctx.fillStyle='#ffd48d';ctx.fillRect(b.x,b.y,3,3);}
-  ctx.globalAlpha=1;
+  for(const p of a.chips){
+    ctx.save();ctx.translate(Math.round(p.x),Math.round(p.y));ctx.rotate(p.angle);
+    ctx.globalAlpha=Math.min(1,p.life*2.2)*(p.wet?.56:1);
+    ctx.fillStyle=p.colour;ctx.fillRect(-p.w/2,-p.h/2,p.w,p.h);ctx.restore();
+  }
+  rain.paint(ctx,reduced.matches);
   for(const s of a.shots){ctx.fillStyle='#ffb470';ctx.fillRect(s.x-4,s.y-4,8,8);ctx.fillStyle='#fff4d1';ctx.fillRect(s.x-2,s.y-2,4,4);}
   for(const p of a.dust){ctx.fillStyle=p.size===2?'#ffce89':'#91d7cc';ctx.globalAlpha=Math.min(1,p.life*2.5);ctx.fillRect(p.x,p.y,p.size,p.size);}
   ctx.globalAlpha=1;
@@ -197,6 +179,7 @@ function hud(){
   const colour=colours[arena.player],w=arena.wind;
   document.documentElement.style.setProperty('--active',colour);
   $('wind').textContent=w?'WIND '+(w<0?'←':'→')+' '+Math.abs(w):'WIND · CALM';
+  $('wind').title='Arcade wind affects the shot and carries the mist';
   $('wind').ariaLabel=w?'Wind '+Math.abs(w)+' of 7, blowing '+(w<0?'left':'right'):'Wind calm';
   const driving=arena.phase==='drive',aiming=arena.phase==='aim';
   $('controls').disabled=!aiming;$('controls').hidden=driving;
@@ -223,7 +206,7 @@ function hud(){
   }
 }
 function reset(next=seed+1){
-  seed=next>>>0;arena=new Arena(seed);arena.player=starter;rev=-1;wetRev=-1;prevPhase='';prevPlayer=-1;trails=[];drawBackdrop();hud();
+  seed=next>>>0;arena=new Arena(seed);arena.player=starter;rev=-1;wetRev=-1;prevPhase='';prevPlayer=-1;atmosphere=new Atmosphere(seed,arena.wind);highSky=new Sky(seed,arena.wind);rain=new Rain(seed);drawBackdrop();hud();
 }
 $('angle').addEventListener('input',e=>{arena.tanks[arena.player].angle=Number(e.target.value);$('angleValue').value=e.target.value+'°';});
 $('power').addEventListener('input',e=>{arena.tanks[arena.player].power=Number(e.target.value);$('powerValue').value=e.target.value+'%';});
@@ -295,17 +278,20 @@ document.addEventListener('keydown',e=>{
 });
 const replay=new URLSearchParams(location.search).get('seed');
 reset(replay!==null&&/^\d{1,10}$/.test(replay)?Number(replay):Math.floor(Math.random()*0xffffffff));
-let then=performance.now(),acc=0,lastTrail=0;
+let then=performance.now(),acc=0,airClock=0,rainClock=0;
 function loop(now){
   acc=Math.min(.09,acc+(now-then)/1000);then=now;
   while(acc>=1/120){
+    if(++rainClock%2===0&&arena.phase!=='over')rain.step(arena,1/60);
     const original=new Set(arena.flashes);arena.step(1/120);
     if(arena.flashes.some(f=>!original.has(f)))beep(100,.3,.075,'triangle',29);
-    for(const p of trails)p.life-=1/120;
-    trails=trails.filter(p=>p.life>0);acc-=1/120;
+    if(!reduced.matches){
+      if(++airClock%4===0)atmosphere.step(arena);
+      highSky.step(atmosphere.wind,1/120);
+    }
+    acc-=1/120;
   }
-  if(now-lastTrail>22){for(const s of arena.shots)trails.push({x:s.x,y:s.y,life:.38});lastTrail=now;}
-  paint(now);hud();requestAnimationFrame(loop);
+  paint();hud();requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol))

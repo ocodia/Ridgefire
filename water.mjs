@@ -100,6 +100,42 @@ export class Water extends Fluid {
   }
   at(x,y){return this.sampleFill(x/this.scale,(this.sceneH-y)/this.scale);}
   get volume(){return this.mass;}
+  addRain(drops){
+    const sites=[];
+    const budget=Math.max(0,this.initialCount+1800-this.count);
+    for(const {x,y} of drops){
+      if(sites.length>=budget)break;
+      const gx=x/this.scale,gy=(this.sceneH-y)/this.scale;
+      // Insert on the air side of the contact, above an existing pool
+      // or above dry rock. Gravity and the regular solver carry runoff.
+      for(let lift=.40;lift<=2.65;lift+=.37){
+        const py=gy+lift;
+        if(!this.open(gx,py)||this.sampleFill(gx,py)>.38)continue;
+        sites.push([gx,py]);break;
+      }
+    }
+    if(!sites.length)return 0;
+    const old=this.count,total=old+sites.length;
+    for(const key of ['pos','vel','backupPos','backupVel']){
+      const a=new Float32Array(total*2);a.set(this[key]);this[key]=a;
+    }
+    for(const key of ['tag','next','lastOpen']){
+      const oldArray=this[key],a=new oldArray.constructor(total);a.set(oldArray);this[key]=a;
+    }
+    for(let i=0;i<sites.length;i++){
+      const [x,y]=sites[i],k=old+i;
+      this.pos[2*k]=x;this.pos[2*k+1]=y;this.vel[2*k+1]=-3.3;
+      this.lastOpen[k]=Math.floor(x)*NY+Math.floor(y);
+    }
+    this.count=total;
+    this.rebuild();this.wake();return sites.length;
+  }
+  chipSplash(x,y,side){
+    for(let i=0;i<3&&this.droplets.length<240;i++){
+      const life=.27+i*.08;
+      this.droplets.push({x,y:y-2,vx:side*21+(i-1)*29,vy:-45-i*18,life,max:life,size:2,age:0});
+    }
+  }
   burst(x,y,r,random=Math.random){
     if(!this.count)return 0;
     const gx=x/this.scale,gy=(this.sceneH-y)/this.scale;

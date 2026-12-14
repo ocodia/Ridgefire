@@ -15,8 +15,9 @@ export class Arena{
   constructor(seed, {water=true}={}){
     this.rand=seeded(seed); this.ground=new Uint8Array(N*M);
 
-    this.chunks=[];this.dust=[];this.flashes=[];this.shots=[];this.smoke=[];this.wake=[];this.wreck=[];
+    this.chunks=[];this.dust=[];this.flashes=[];this.shots=[];this.smoke=[];this.wake=[];this.wreck=[];this.chips=[];
     this.water=new Water(N,M,C,this.ground);this.waterGroundRev=0;
+    this.chipRandom=seeded(seed^0x5380c2);
     this.fx=seeded(seed^0xacef1238);
 
     this.terrainRev=0;this.wind=this.nextWind();this.phase='aim';this.player=0;
@@ -145,12 +146,45 @@ export class Arena{
       if(t.hp<=0)continue;
       const d=Math.hypot(t.x-x,t.y-y);
       if(d<rad+18){
+        const hp=t.hp;
         t.hp=Math.max(0,t.hp-Math.ceil(damage*(secondary?.59:1)*Math.max(.12,1-d/(rad+18))));
         if(!t.hp)this.breakTank(t,x,y);
+        else this.chipTank(t,x,hp-t.hp);
       }
     }
     if(type==='dig'&&!secondary)this.blast(x,y+39,'dig',true);
     else this.detach();
+  }
+  chipTank(t,x,hpLost){
+    const r=this.chipRandom,side=Math.sign(t.x-x);
+    const count=Math.min(19,7+Math.round(hpLost*.17));
+    for(let i=0;i<count;i++){
+      const k=r(),w=2+k*4.5, h=1.8+r()*2.8, life=1.2+r()*1.25;
+      this.chips.push({x:t.x+(r()-.5)*14,y:t.y-6-r()*7,vx:(r()-.5)*192+side*58,vy:-52-k*126,
+        angle:r()*Math.PI*2,spin:(r()-.5)*20,w,h,life,max:life,wet:false,
+        colour:i%4===0?'#ecdfba':i%3===0?'#91a5ab':t.i?'#ff91ae':'#65f1da'});
+    }
+    if(this.chips.length>100)this.chips.splice(0,this.chips.length-100);
+  }
+  updateChips(dt){
+    let live=0;
+    for(const p of this.chips){
+      p.life-=dt;
+      if(p.life<=0||p.y>H||p.x<0||p.x>=W)continue;
+      const x=p.x+p.vx*dt,y=p.y+p.vy*dt;
+      p.vy+=G*dt;
+      const wet=this.water.at(x,y)>.42;
+      if(wet&&!p.wet){
+        this.water.chipSplash(x,y,Math.sign(p.vx));p.vx*=.47;p.vy*=.34;
+      }
+      if(wet){p.vy*=1-4*dt;p.vx*=1-5*dt;}
+      p.wet=wet;
+      if(this.solid(x,p.y))p.vx*=-.41;else p.x=x;
+      if(this.solid(p.x,y)){p.vy=-Math.abs(p.vy)*.35;p.vx*=.66;p.spin*=.72;}else p.y=y;
+      p.angle+=p.spin*dt;
+      this.chips[live++]=p;
+    }
+    this.chips.length=live;
   }
   plume(x,y,count,radius,fire=false){
     const r=this.fx;
@@ -253,6 +287,7 @@ export class Arena{
   step(dt){
     if(this.phase==='over')return;
     this.updateEffects(dt);
+    this.updateChips(dt);
     for(const f of this.flashes)f.life-=dt;
     this.flashes=this.flashes.filter(f=>f.life>0);
     for(const d of this.dust){

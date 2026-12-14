@@ -2,7 +2,7 @@
 *{box-sizing:border-box}
 body{margin:0}
 main{min-height:100dvh;height:100dvh;width:100%;display:grid;grid-template-rows:minmax(0,1fr) auto;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-.readout,.scoreboard,.tank-score,.trigger,.actions{display:flex;align-items:center}
+.readout,.scoreboard,.tank-score,.actions{display:flex;align-items:center}
 button,select{font:inherit;border:1px solid var(--line);background:#182634;color:var(--ink);border-radius:8px;min-height:44px;padding:8px;cursor:pointer}
 button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #fff1a6;outline-offset:2px}
 button:disabled,select:disabled{cursor:default}
@@ -16,32 +16,45 @@ meter::-webkit-meter-bar{background:#2a3946;border:0;border-radius:3px}meter::-w
 .display{position:relative;min-width:0;min-height:0;overflow:hidden;background:linear-gradient(#0d1728,#101b28 45%,#101c24)}
 canvas{display:block;width:100%;height:100%;object-fit:contain;object-position:center;aspect-ratio:1272/512}
 .readout{min-height:40px;gap:8px;padding:6px 10px;justify-content:space-between}.readout strong{color:var(--active);white-space:nowrap;font-size:clamp(11px,3.2vw,15px)}.readout span{color:var(--muted);font-size:clamp(10px,2.7vw,13px);text-align:right}
-.controls{display:flex;align-items:center;gap:14px;border-top:1px solid var(--line);padding:6px 12px;min-height:64px}.actions{gap:5px;margin-inline-start:auto;flex:none}fieldset{border:0;padding:0;margin:0;min-width:0;flex:1;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:12px}fieldset:disabled{opacity:.64}
-.sliders{display:grid;grid-template-columns:1fr 1fr;gap:12px}.sliders label,.trigger label{display:grid;min-width:0;align-content:space-between}.sliders label span{display:flex;justify-content:space-between;gap:3px}.controls label span{font-size:11px;font-weight:bold;color:var(--muted)}.sliders output{color:var(--active);font-size:13px}.sliders input{accent-color:var(--active);width:100%;min-height:44px;margin:0;cursor:pointer}
-.trigger{gap:9px;align-items:end}.trigger label{flex:1;gap:5px}.trigger select{width:100%;font-size:13px;padding:6px}.trigger button,#again{background:var(--active);border-color:transparent;color:#09151d;font-weight:900}.trigger button{flex:1.25;min-width:90px;font-size:16px;min-height:49px;letter-spacing:.06em}
+/* One centreline and one target height across the entire control deck. */
+.controls{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding:6px 12px;min-height:57px}
+.actions{gap:5px;margin-inline-start:auto;flex:none}
+fieldset{border:0;padding:0;margin:0;min-width:0;flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) minmax(106px,128px) minmax(76px,112px);gap:8px}
+fieldset:disabled{opacity:.64}
+.control-chip{position:relative;display:grid;align-items:center;min-width:0;height:44px;border:1px solid var(--line);border-radius:8px;background:#182634}
+.control-chip:hover{border-color:#547181}
+.control-chip:focus-within{outline:2px solid #fff1a6;outline-offset:2px}
+.control-icon{width:16px;height:16px;color:var(--muted);pointer-events:none}
+.range-chip{grid-template-columns:16px minmax(0,1fr) 4ch;gap:8px;padding-inline:9px}
+.range-chip output{color:var(--active);font-size:13px;font-weight:bold;font-variant-numeric:tabular-nums;text-align:right;pointer-events:none}
+.range-chip input{accent-color:var(--active);width:100%;min-width:0;height:100%;margin:0;cursor:pointer}
+.control-chip input:focus-visible,.control-chip select:focus-visible{outline:none}
+.round-chip .control-icon,.round-chevron{position:absolute;pointer-events:none}
+.round-chip .control-icon{inset-inline-start:9px}
+.round-chevron{inset-inline-end:8px;width:12px;height:12px;color:var(--muted)}
+.round-chip select{appearance:none;width:100%;height:100%;min-height:0;padding:0 23px 0 31px;border:0;background:transparent;font-size:13px}
+#fire,#again{background:var(--active);border-color:transparent;color:#09151d;font-weight:900}
+#fire{font-size:16px;letter-spacing:.06em}
 #result{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:8px;background:#08111cd9;text-align:center}#result[hidden]{display:none}#result p{margin:0;font-size:11px;letter-spacing:.16em;color:var(--muted)}#winner{font-size:clamp(25px,7vw,56px);color:var(--active)}
 .drivebar{display:flex;align-items:center;gap:8px;flex:none}
 .controls:has(#drivePanel:not([hidden])) .drivebar{flex:1}
 #driveHint{display:none}
 @media(max-width:800px){
- .controls{flex-wrap:wrap;gap:4px 9px;padding:5px 8px}
- fieldset{flex-basis:100%;gap:8px}
+ .controls{flex-wrap:wrap;gap:5px 8px;padding:5px 8px}
+ fieldset{flex-basis:100%;gap:6px}
  .actions button{font-size:11px}
  .actions{gap:4px}
 }
-@media(max-width:440px){
- .trigger{gap:4px}
- .trigger button{min-width:47px;font-size:13px}
- .trigger select{font-size:11px;padding:3px}
- .sliders{gap:5px}
- .controls label span{font-size:9px}
- .sliders output{font-size:11px}
+@media(max-width:480px){
+ fieldset{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .range-chip{gap:6px}
  .controls:has(#drivePanel:not([hidden])) .drivebar{flex-basis:100%}
  .readout span{display:none}
 }
 @media(orientation:landscape) and (min-width:740px) and (max-height:500px){
  .controls{flex-wrap:nowrap;min-height:50px;gap:6px;padding-block:3px}
- fieldset{flex-basis:auto;gap:7px}
+ fieldset{flex-basis:auto;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr)) 104px 60px}
+ .range-chip{gap:5px;padding-inline:6px}
  .actions button{font-size:10px;padding-inline:5px}
  .scoreboard,.readout{min-height:28px;padding-block:3px}
 }

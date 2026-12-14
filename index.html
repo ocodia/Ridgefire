@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b121b">
 <meta name="description" content="A pocket-sized, two-player artillery arcade game with collapsing terrain and reactive water.">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Ridgefire: Waterline</title>
+<title>Ridgefire 2.0: Waterline</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
@@ -27,11 +27,17 @@
   </section>
   <section class="controls" aria-label="Turn controls">
     <fieldset id="controls">
-      <div class="sliders">
-        <label for="angle"><span>ANGLE <output id="angleValue">55°</output></span><input id="angle" type="range" min="5" max="175" value="55"></label>
-        <label for="power"><span>POWER <output id="powerValue">68%</output></span><input id="power" type="range" min="15" max="100" value="68"></label>
-      </div>
-      <div class="trigger"><label for="shell"><span>ROUND TYPE</span><select id="shell"></select></label><button id="fire" type="button">FIRE</button></div>
+      <label class="control-chip range-chip" for="angle" title="Angle">
+        <svg class="control-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13h12M3 13 13 3M7 13a4 4 0 0 0-1.2-2.8"/></svg><input id="angle" aria-label="Angle" type="range" min="5" max="175" value="55"><output id="angleValue" for="angle">55°</output>
+      </label>
+      <label class="control-chip range-chip" for="power" title="Power">
+        <svg class="control-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 2-5 7h4l-1 5 5-7H8l1-5Z"/></svg><input id="power" aria-label="Power" type="range" min="15" max="100" value="68"><output id="powerValue" for="power">68%</output>
+      </label>
+      <label class="control-chip round-chip" for="shell" title="Round type">
+        <svg class="control-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12V7l3-5 3 5v5M4 12h8v2H4z"/></svg><select id="shell" aria-label="Round type"></select>
+        <svg class="round-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>
+      </label>
+      <button id="fire" type="button">FIRE</button>
     </fieldset>
     <div class="drivebar">
       <button id="drive" type="button">DRIVE</button><span id="driveHint">Move instead of firing · 3 seconds</span>
