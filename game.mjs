@@ -88,7 +88,7 @@ function paintSpray(a){
   ctx.restore();
 }
 const rock=terrain.getContext('2d'),sky=backdrop.getContext('2d');
-const materialColours={2:'#78817f',3:'#ad8c63',4:'#588485',5:'#65757b',6:'#a7e5e7'};
+const materialColours={2:'#78817f',3:'#ad8c63',4:'#588485',5:'#65757b',6:'#a7e5e7',7:'#aabbab'};
 const unitLabel=t=>(t.kind==='tank'?'T'+(t.slot+1):'I'+(t.slot-1));
 const colours=['#65f1da','#ff91ae'];
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
@@ -239,6 +239,14 @@ function readyBeacon(t,now){
   }
   ctx.stroke();ctx.restore();
 }
+let planCache=null;
+function currentBuildPlan(){
+  const t=arena.activeUnit;
+  const key=[arena.terrainRev,arena.water.rev,arena.buildAngle,arena.buildLength,
+    ...arena.tanks.map(u=>[Math.round(u.x),Math.round(u.y),u.hp]),t.facing,t.air,t.swimming].join(',');
+  if(!planCache||planCache.key!==key)planCache={key,plan:arena.buildPlan()};
+  return planCache.plan;
+}
 function paint(now){
   if(rev!==arena.terrainRev){drawTerrain();rev=arena.terrainRev;}
   const camera=Math.round(cameraX),parallax=Math.round(camera*.72);
@@ -253,7 +261,12 @@ function paint(now){
   const a=arena, t=a.activeUnit;
   if(!reduced.matches)atmosphere.paint(ctx);
   paintSpray(a);
-  if(a.phase==='drive'&&t.hp&&!t.digging&&t.shell==='rifle'){
+  if(a.buildMode&&a.phase==='drive'){
+    const {cells,reason}=currentBuildPlan();
+    ctx.save();ctx.fillStyle=reason?'#ff889c':'#c8ffe0';ctx.globalAlpha=.63;
+    for(const i of cells)ctx.fillRect((i%N)*C,Math.floor(i/N)*C,C,C);
+    ctx.restore();
+  }else if(a.phase==='drive'&&t.hp&&!t.digging&&t.shell==='rifle'){
     const points=a.rifleGuide(t);
     ctx.save();ctx.setLineDash([6,4]);ctx.beginPath();
     ctx.moveTo(points[0].x,points[0].y);
@@ -347,13 +360,20 @@ function roster(){
 }
 function hud(){
   const t=arena.activeUnit,running=arena.phase==='drive';
+  const building=running&&!!arena.buildMode;
+  const weapons=$('controls'),deck=$('buildDeck');
+  weapons.hidden=!running||building;weapons.disabled=!running||building;deck.hidden=!building;deck.disabled=!building;
   if(running){
     const next=arena.driveTime.toFixed(1)+'s';
     if($('driveTime').textContent!==next){$('driveTime').textContent=next;$('driveGauge').value=arena.driveTime;}
-    const tip=t.submerged?'Submerged! Get back to air.':t.kind==='tank'?(arena.digMode?'Dig mode: hold a direction to scrape terrain.':'Hold a direction to drive. E toggles track digging.'):t.swimming?'Swimming. Steer left or right to reach shore.':arena.digMode?'Dig mode: move to cut a trench or tunnel. Down deepens it.':'Up to hop. E toggles Dig mode.';
+    const tip=building?(currentBuildPlan().reason||'Set angle and length. Place uses your turn.'):t.submerged?'Submerged! Get back to air.':t.kind==='tank'?(arena.digMode?'Dig mode: hold a direction to scrape terrain.':'Hold a direction to drive. E toggles track digging.'):t.swimming?'Swimming. Steer left or right to reach shore.':arena.digMode?'Dig mode: move to cut a trench or tunnel. Down deepens it.':'Up to hop. E toggles Dig mode.';
     if($('tip').textContent!==tip)$('tip').textContent=tip;
   }
-  const canHop=running&&t.kind==='infantry',hopDisabled=!canHop||!arena.canHop();
+  const hopDisabled=!running||!arena.canHop();
+  const canPlace=building&&!currentBuildPlan().reason;
+  if($('placeBuild').disabled===canPlace)$('placeBuild').disabled=!canPlace;
+  $('hop').hidden=!running;
+  $('buildMode').ariaPressed=String(building);
   if($('hop').disabled!==hopDisabled)$('hop').disabled=hopDisabled;
   $('digMode').ariaPressed=String(!!arena.digMode);
   const ready=arena.phase==='aim';
@@ -378,9 +398,8 @@ function hud(){
   const w=arena.wind;
   $('wind').textContent=w?'WIND '+(w<0?'←':'→')+' '+Math.abs(w):'WIND · CALM';
   $('wind').ariaLabel=w?'Wind '+Math.abs(w)+' of 7, blowing '+(w<0?'left':'right'):'Wind calm';
-  $('controls').disabled=!running;$('controls').hidden=!running;
   $('drive').hidden=!ready;
-  $('hop').hidden=!canHop;$('digMode').hidden=!running;$('drivePanel').classList.toggle('with-hop',canHop);$('drivePanel').classList.toggle('with-dig',running&&!canHop);
+  $('digMode').hidden=!running;$('buildMode').hidden=!running;
   $('drivePanel').hidden=!running;$('drive').closest('.drivebar').hidden=!running&&!ready;
   clearSteering();
   const name='P'+(t.i+1)+' · '+(t.kind==='tank'?'Tank ':'Infantry ')+(t.kind==='tank'?t.slot+1:t.slot-1);
@@ -389,7 +408,7 @@ function hud(){
     $('turn').textContent=name+' selected';$('tip').textContent='P'+(t.i+1)+': pick a unit above, then start your turn.';
     $('result').hidden=true;if(newPhase)$('drive').focus({preventScroll:true});
   }else if(running){
-    controls();$('turn').textContent=name;$('driveGauge').max=DRIVE_SECONDS;
+    controls();$('buildAngle').value=arena.buildAngle;$('buildLength').value=arena.buildLength;updateBuildInputs();$('turn').textContent=name;$('driveGauge').max=DRIVE_SECONDS;
     $('driveLeft').focus({preventScroll:true});
   }else if(arena.phase==='rollout'){
     $('turn').textContent='Turn ended';$('tip').textContent='Waiting for the battlefield to settle…';
@@ -405,7 +424,7 @@ function hud(){
   }
 }
 function reset(next=crypto.getRandomValues(new Uint32Array(1))[0]){
-  seed=next>>>0;arena=new Arena(seed,{squads:true,starter});followCamera();setCamera(centreOn(arena.activeUnit.x));roster();rev=-1;wetRev=-1;prevPhase='';prevPlayer=-1;atmosphere=new Atmosphere(seed,arena.wind);highSky=new Sky(seed,arena.wind);rain=new Rain(seed);drawBackdrop();hud();
+  planCache=null;seed=next>>>0;arena=new Arena(seed,{squads:true,starter});followCamera();setCamera(centreOn(arena.activeUnit.x));roster();rev=-1;wetRev=-1;prevPhase='';prevPlayer=-1;atmosphere=new Atmosphere(seed,arena.wind);highSky=new Sky(seed,arena.wind);rain=new Rain(seed);drawBackdrop();hud();
 }
 $('angle').addEventListener('input',e=>{arena.activeUnit.angle=Number(e.target.value);$('angleValue').value=e.target.value+'°';});
 $('power').addEventListener('input',e=>{arena.activeUnit.power=Number(e.target.value);$('powerValue').value=e.target.value+'%';});
@@ -424,6 +443,14 @@ function steering(key,dir){
   applySteering();
 }
 $('drive').addEventListener('click',()=>{if(arena.startDrive())hud();});
+function updateBuildInputs(){
+  arena.buildAngle=Number($('buildAngle').value);arena.buildLength=Number($('buildLength').value);
+  $('buildAngleValue').value=arena.buildAngle+'°';$('buildLengthValue').value=arena.buildLength;
+}
+for(const id of ['buildAngle','buildLength'])$(id).addEventListener('input',()=>{updateBuildInputs();hud();});
+function toggleBuild(){if(arena.toggleBuild()){planCache=null;hud();}}
+$('buildMode').addEventListener('click',toggleBuild);
+$('placeBuild').addEventListener('click',()=>{if(arena.placeBuild()){hud();beep(160,.13,.045,'triangle',95);}});
 $('digMode').addEventListener('click',()=>{if(arena.toggleDig())hud();});
 $('hop').addEventListener('click',()=>{if(arena.hop())hud();});
 $('park').addEventListener('click',()=>{if(arena.endDrive())hud();});
@@ -473,10 +500,11 @@ $('sound').addEventListener('click',async()=>{
 });
 document.addEventListener('keydown',e=>{
   if(arena.phase==='drive'&&!e.target.closest('input,select')){
+    if(e.code==='KeyB'){e.preventDefault();if(!e.repeat)toggleBuild();return;}
     if(e.code==='KeyE'){e.preventDefault();if(!e.repeat&&arena.toggleDig())hud();return;}
     if(arena.activeUnit.kind==='infantry'&&arena.digMode&&['ArrowDown','KeyS'].includes(e.code)){e.preventDefault();arena.setDigDown(true);return;}
   }
-  if(arena.phase==='drive'&&arena.activeUnit.kind==='infantry'&&['ArrowUp','KeyW'].includes(e.code)&&!e.target.closest('input,select')){
+  if(arena.phase==='drive'&&['ArrowUp','KeyW'].includes(e.code)&&!e.target.closest('input,select')){
     e.preventDefault();if(!e.repeat&&arena.hop())hud();return;
   }
   if(arena.phase==='drive'&&directions[e.code]&&!e.target.closest('input,select')){

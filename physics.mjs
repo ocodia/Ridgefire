@@ -2,6 +2,7 @@ import {Water} from './water.mjs';
 export const W=2040,H=512,C=4,N=W/C,M=H/C,G=218;
 export const DRIVE_SECONDS=30;
 export const DROWN_RATE=4;
+export const BUILD_MIN=24,BUILD_MAX=192,BUILD_MATERIAL=7;
 export const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
 // The lower run is sampled independently of the rigid hull. Travel is
 // limited so the belt can follow ruts without stretching into a ravine.
@@ -212,7 +213,7 @@ export class Arena{
     const dx=t.x-x,dy=t.y-7-y,steps=Math.ceil(Math.hypot(dx,dy)/4);
     for(let i=1;i<steps;i++){
       const mat=this.material(x+dx*i/steps,y+dy*i/steps);
-      if(mat>=2&&mat<=5)return .45;
+      if(mat>=2&&mat<=5||mat===BUILD_MATERIAL)return .45;
     }
     return 1;
   }
@@ -276,7 +277,7 @@ export class Arena{
   }
   fire(){
     const t=this.activeUnit;
-    if(this.phase!==(this.squads?'drive':'aim')||!t.hp||!this.rounds(t).includes(t.shell))return false;
+    if(this.buildMode||this.phase!==(this.squads?'drive':'aim')||!t.hp||!this.rounds(t).includes(t.shell))return false;
     if(t.shell in t.ammo&&!t.ammo[t.shell])return false;
     const shot=this.launch(t);
     if(t.shell in t.ammo)t.ammo[t.shell]--;
@@ -329,6 +330,7 @@ export class Arena{
   }
   startDrive(){
     if(this.phase!=='aim'||!this.activeUnit.hp)return false;
+    this.buildMode=false;this.buildAngle=0;this.buildLength=96;
     this.activeUnit.digging=false;this.digMode=false;this.digDown=false;this.digGrade=null;this.trenchClock=0;this.tunnel=null;this.tunnelDir=0;
     this.phase='drive'; this.driveTime=DRIVE_SECONDS; this.driveDir=0; this.driveVx=0; this.quiet=0; this.trackBite=0; this.trackDust=0;
     return true;
@@ -338,7 +340,7 @@ export class Arena{
   }
   toggleDig(){
     if(this.phase!=='drive'||!this.activeUnit.hp)return false;
-    this.digMode=!this.digMode;
+    this.digMode=!this.digMode;if(this.digMode)this.buildMode=false;
     this.digGrade=null;this.trenchClock=0;this.tunnel=null;this.tunnelDir=0;
     this.activeUnit.digging=false;
     return true;
@@ -368,30 +370,83 @@ export class Arena{
     const target=line+depth;
     if(!t.swimming&&t.vy>0)t.vy*=.24;
     const dv=(target-t.y)*52-t.vy*12;
-    t.swimming=true;t.waterline=line;t.air=false;t.hopping=false;t.rideY=null;
+    t.swimming=true;t.waterline=line;t.air=false;t.hopping=false;t.waterHop=false;t.rideY=null;
     t.vy=clamp(t.vy+dv*dt,inf?-75:-60,75);
     const y=t.y+t.vy*dt,head=inf?20:13,span=inf?3:10;
     if(t.vy<0&&[-span,0,span].some(dx=>this.solid(t.x+dx,y-head)))t.vy=0;
     else t.y=Math.min(y,this.surface(t.x,t.y+1)-t.foot);
     this.updateSubmersion(t,dt,false);
   }
+  waterTakeoff(t){
+    const w=this.water;
+    if(!w.count||(!t.swimming&&w.at(t.x,t.y+4)<.3&&w.at(t.x,t.y-5)<.3))return null;
+    const line=this.unitWaterline(t);
+    return line!==null&&t.y-line<=25?line:null;
+  }
   canHop(){
     const t=this.activeUnit;
-    return this.phase==='drive'&&t.kind==='infantry'&&t.hp>0&&!t.air&&!t.swimming&&
-      this.water.at(t.x,t.y-6)<.3&&[-3,0,3].some(dx=>this.solid(t.x+dx,t.y+t.foot+1))&&
-      [-3,0,3].every(dx=>!this.solid(t.x+dx,t.y-23));
+    if(this.phase!=='drive'||!t.hp||t.hopping||this.buildMode)return false;
+    const inf=t.kind==='infantry',span=inf?3:9,head=inf?23:17;
+    if([-span,0,span].some(dx=>this.solid(t.x+dx,t.y-head)))return false;
+    if(this.waterTakeoff(t)!==null)return true;
+    return inf&&!t.air&&!t.swimming&&this.water.at(t.x,t.y-6)<.3&&
+      [-3,0,3].some(dx=>this.solid(t.x+dx,t.y+t.foot+1));
   }
   hop(){
     if(!this.canHop())return false;
-    const t=this.activeUnit;
+    const t=this.activeUnit,inWater=this.waterTakeoff(t)!==null;
     t.facing=this.driveDir||t.facing;
-    t.air=true;t.hopping=true;t.vy=-115;t.digging=false;this.tunnel=null;
-    this.driveVx=t.facing*110;
+    t.air=true;t.hopping=true;t.waterHop=inWater;t.swimming=false;
+    t.vy=inWater?-152:-115;t.digging=false;this.tunnel=null;
+    this.driveVx=t.facing*(inWater?125:110);
+    return true;
+  }
+  toggleBuild(){
+    if(this.phase!=='drive'||!this.activeUnit.hp)return false;
+    this.buildMode=!this.buildMode;
+    if(this.buildMode){
+      this.digMode=false;this.digDown=false;this.activeUnit.digging=false;this.tunnel=null;this.trenchClock=0;
+    }
+    return true;
+  }
+  buildPlan(angle=this.buildAngle,length=this.buildLength){
+    const t=this.activeUnit;
+    if(this.phase!=='drive'||!this.buildMode||!t.hp)return {cells:[],reason:'Enable Build during your turn.'};
+    if(!Number.isFinite(angle)||!Number.isFinite(length))return {cells:[],reason:'Choose an angle and length.'};
+    const a=clamp(angle,-45,90)*Math.PI/180,n=clamp(length,BUILD_MIN,BUILD_MAX);
+    const floor=t.y+t.foot,span=t.kind==='tank'?12:6,thick=12;
+    const x0=t.x+t.facing*(Math.abs(angle)>=42?span+11:span*.6+Math.abs(angle)*.24),y0=floor+6;
+    const dx=Math.cos(a)*t.facing*n,dy=-Math.sin(a)*n,x1=x0+dx,y1=y0+dy;
+    const cells=[];
+    if(t.air||t.swimming||this.water.at(t.x,t.y-2)>.45)
+      return {cells,reason:'Set up on solid ground to build.'};
+    if(x1<4||x1>W-4||y1<4||y1>H-8)
+      return {cells,reason:'Keep the structure inside the battlefield.'};
+    let support=false,occupied=false;
+    for(let col=Math.max(1,Math.floor((Math.min(x0,x1)-thick)/C));col<=Math.min(N-2,Math.floor((Math.max(x0,x1)+thick)/C));col++)
+      for(let row=Math.max(1,Math.floor((Math.min(y0,y1)-thick)/C));row<=Math.min(M-3,Math.floor((Math.max(y0,y1)+thick)/C));row++){
+        const x=(col+.5)*C,y=(row+.5)*C,i=row*N+col;
+        if(this.ground[i])continue;
+        const along=clamp(((x-x0)*dx+(y-y0)*dy)/(n*n),0,1);
+        if((x-x0-along*dx)**2+(y-y0-along*dy)**2>(thick/2)**2)continue;
+        if(this.tanks.some(u=>u.hp&&Math.abs(u.x-x)<(u.kind==='tank'?14:5)&&y+2>u.y-19&&y-2<u.y+u.foot-1))occupied=true;
+        if(this.ground[i-1]||this.ground[i+1]||this.ground[i-N]||this.ground[i+N])support=true;
+        cells.push(i);
+      }
+    const reason=occupied?'A unit is in the way.':!cells.length?'That space is already filled.':!support?'Anchor the structure to solid terrain.':'';
+    return {cells,reason};
+  }
+  placeBuild(){
+    const {cells,reason}=this.buildPlan();
+    if(reason)return false;
+    for(const i of cells){this.ground[i]=BUILD_MATERIAL;this.surfaceWear.delete(i);}
+    this.terrainRev++;
+    this.endDrive();this.driveVx=0;
     return true;
   }
   endDrive(){
     if(this.phase!=='drive')return false;
-    this.activeUnit.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;
+    this.activeUnit.digging=false;this.tunnel=null;this.digMode=false;this.digDown=false;this.buildMode=false;
     this.phase='rollout'; this.driveDir=0; this.quiet=0; return true;
   }
   driveTank(t,dt){
@@ -428,7 +483,7 @@ export class Arena{
       const top=this.surface(front,t.y-10), lift=t.y+8-top;
       if(t.air||lift>11||this.solid(nx,t.y-19-lift)||this.solid(front,t.y-15-lift)){
         if(dir&&!t.air)this.grindTrack(t,dir,true,dt);
-        this.driveVx=0;return;
+        if(!t.waterHop||t.vy>=0)this.driveVx=0;return;
       }
       if(lift>0)t.y-=lift;
     }
@@ -467,7 +522,7 @@ export class Arena{
       let step=2;
       while(step<=8&&(blocked(front,t.y-step)||blocked(t.x,t.y-step)))step+=2;
       if(step>8||t.air){
-        this.driveVx=0;
+        if(!t.waterHop||t.vy>=0)this.driveVx=0;
         if(this.digMode&&dir===facing&&!t.air&&!t.swimming&&this.phase==='drive'){this.tunnelDir=dir;this.digTunnel(t,front,dir,dt,wet);}
         return;
       }
@@ -853,7 +908,7 @@ export class Arena{
     for(const t of this.tanks){
       if(t.hp<=0)continue;
       const piloting=t===this.activeUnit&&this.phase==='drive';
-      if(t.kind==='infantry'||this.squads&&!piloting){
+      if((t.kind==='infantry'||this.squads&&!piloting)&&(!t.hopping||t.vy>=0)){
         const line=this.unitWaterline(t);
         if(line!==null){this.floatUnit(t,line,dt);continue;}
       }
@@ -870,19 +925,19 @@ export class Arena{
       const driving=t===this.activeUnit&&drivePhase;
       const span=inf?3:12,cushion=1;
       const l=floor(-span),r=floor(span),mid=floor(0),land=Math.min(mid,l+cushion,r+cushion)-foot;
-      const wet=this.water.at(t.x,t.y+4)>.3;
+      const wet=this.water.at(t.x,t.y+4)>.3&&!(t.waterHop&&t.vy<0);
       t.vy+=G*(wet?.54:1.43)*dt;
       if(wet)t.vy*=Math.exp(-3.5*dt);
       let y=t.y+t.vy*dt;
-      if(inf&&t.hopping&&t.vy<0&&[-3,0,3].some(dx=>this.solid(t.x+dx,y-20))){
+      if(t.hopping&&t.vy<0&&[-(inf?3:9),0,inf?3:9].some(dx=>this.solid(t.x+dx,y-(inf?20:13)))){
         t.vy=0;y=t.y;
       }
       // Follow small dips under the tracks instead of entering free fall
       // on each cell edge. A real drop still breaks contact.
       const tracksDown=driving&&!t.air&&Number.isFinite(mid)&&land-t.y<=12;
       if(((!t.hopping||t.vy>=0)&&y>=land)||tracksDown){
-        if(t.air&&t.vy>123)t.hp=Math.max(0,t.hp-Math.round((t.vy-105)*.19));
-        t.air=false;t.hopping=false;t.vy=0;t.y=tracksDown?Math.min(land,t.y+142*dt):land;
+        if(t.air&&t.vy>(t.waterHop?180:123))t.hp=Math.max(0,t.hp-Math.round((t.vy-105)*.19));
+        t.air=false;t.hopping=false;t.waterHop=false;t.vy=0;t.y=tracksDown?Math.min(land,t.y+142*dt):land;
         if(Number.isFinite(l)&&Number.isFinite(r)){
           const lean=clamp(Math.atan2(r-l,span*2),-.61,.61);
           t.tilt+=(lean-t.tilt)*(1-Math.exp(-(driving?12:28)*dt));

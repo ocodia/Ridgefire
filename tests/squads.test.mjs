@@ -306,7 +306,7 @@ test('deep water floats infantry at the surface, including while the other playe
   for(let i=0;i<120;i++){a.step(dt);samples.push(t.y);}
   assert.ok(Math.max(...samples)-Math.min(...samples)>.7,'waterline motion produces visible bobbing');
   a.startDrive();const x=t.x;
-  assert.equal(a.hop(),false);
+  assert.ok(a.canHop());
   a.steer(1);advance(a,.75);assert.ok(t.x>x+16);
   assert.equal(t.hp,60);a.endDrive();ready(a);
   assert.equal(a.player,1);
@@ -356,4 +356,53 @@ test('squad tank tracks only change the terrain when Dig is enabled',()=>{
   assert.equal(a.terrainRev,1);
   assert.ok(a.toggleDig());advance(a,1);
   assert.ok(a.terrainRev>1);
+});
+
+function buildArena(){
+  const a=new Arena(42,{squads:true,water:false});a.ground.fill(0);
+  for(let col=0;col<N;col++)for(let row=col>=75&&col<98?100:80;row<M;row++)a.ground[row*N+col]=1;
+  for(const u of a.tanks){u.x=u.i?1510:170;u.y=320-u.foot;}
+  a.activeUnit.x=288;a.activeUnit.y=312;
+  a.water.finish();return a;
+}
+test('Build mode previews an anchored thick bridge and a tank can cross it',()=>{
+  const a=buildArena(),t=a.activeUnit;
+  a.startDrive();a.toggleDig();assert.ok(a.toggleBuild());assert.equal(a.digMode,false);
+  a.buildAngle=0;a.buildLength=112;
+  const p=a.buildPlan();assert.equal(p.reason,'');assert.ok(p.cells.length>55);
+  assert.equal(a.material(345,324),0);assert.equal(a.fire(),false);
+  assert.ok(a.placeBuild());assert.equal(a.phase,'rollout');assert.equal(a.buildMode,false);
+  assert.equal(a.material(345,324),7);assert.equal(a.material(345,328),7);
+  ready(a);a.startDrive();a.endDrive();ready(a);
+  a.selectUnit(t.id);a.startDrive();a.steer(1);advance(a,1.6);
+  assert.ok(t.x>396);assert.ok(t.y<320);
+});
+test('angle and length shape a wall that blocks rounds and collapses if cut loose',()=>{
+  const a=buildArena(),t=a.activeUnit;t.x=240;
+  a.startDrive();a.toggleBuild();a.buildAngle=90;a.buildLength=72;
+  const p=a.buildPlan();assert.equal(p.reason,'');
+  a.buildLength=36;assert.ok(a.buildPlan().cells.length<p.cells.length);
+  a.buildLength=72;
+  const neighbour=a.team(0)[2];neighbour.x=263;neighbour.y=318;
+  assert.equal(a.buildPlan().reason,'A unit is in the way.');assert.equal(a.placeBuild(),false);
+  neighbour.x=170;
+  assert.ok(a.placeBuild());
+  assert.equal(a.material(263,281),7);
+  const b={x:225,y:281,vx:760,vy:0,age:0,owner:t.id};
+  assert.equal(a.traceRifleStep(b,1/12)?.mat,7);
+  for(let col=63;col<68;col++)a.ground[79*N+col]=0;
+  a.detach();assert.ok(a.chunks.some(chunk=>chunk.cells.some(cell=>cell[2]===7)));
+});
+test('infantry and tanks can hop from the water surface onto a nearby bank',()=>{
+  for(const slot of [0,2]){
+    const a=new Arena(42,{squads:true,water:false});a.ground.fill(0);
+    for(let col=0;col<N;col++)for(let row=col<160?105:79;row<M;row++)a.ground[row*N+col]=1;
+    a.water.pool(123,159,83);a.water.finish();
+    a.selectUnit(slot);const t=a.activeUnit;t.x=598;t.y=343;
+    advance(a,.35);assert.ok(t.swimming);
+    a.startDrive();a.steer(1);assert.ok(a.hop());assert.equal(a.hop(),false);
+    advance(a,.8);
+    assert.ok(t.x>640,t.kind+' reached the bank: '+t.x);
+    assert.ok(t.y<320);assert.equal(t.hp,slot===0?100:60);
+  }
 });

@@ -1,5 +1,5 @@
 const root = new URL('./', self.location.href);
-const key = 'ridgefire-waterline-v30-' + root.pathname;
+const key = 'ridgefire-waterline-v32-' + root.pathname;
 const assets = ['./','./index.html','./style.css','./game.mjs','./atmosphere.mjs','./sky.mjs','./rain.mjs','./physics.mjs','./water.mjs','./sloshbox/solver.mjs','./sloshbox/units.mjs','./sloshbox/burst.mjs','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png'].map(p => new URL(p,root).href);
 self.addEventListener('install', e => e.waitUntil(caches.open(key).then(cache => cache.addAll(assets))));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('ridgefire-waterline-') && k.endsWith('-' + root.pathname) && k !== key).map(k => caches.delete(k)))).then(() => self.clients.claim())));

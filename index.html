@@ -43,6 +43,11 @@
       </label>
       <button id="fire" type="button">FIRE</button>
     </fieldset>
+    <fieldset id="buildDeck" hidden aria-label="Building controls">
+      <label class="control-chip range-chip build-range" for="buildAngle"><span>Angle</span><input id="buildAngle" aria-label="Build angle" type="range" min="-45" max="90" step="5" value="0"><output id="buildAngleValue" for="buildAngle">0°</output></label>
+      <label class="control-chip range-chip build-range" for="buildLength"><span>Length</span><input id="buildLength" aria-label="Build length" type="range" min="24" max="192" step="4" value="96"><output id="buildLengthValue" for="buildLength">96</output></label>
+      <button id="placeBuild" type="button">PLACE</button>
+    </fieldset>
     <div class="drivebar">
       <button id="drive" type="button">START TURN</button>
       <div id="drivePanel" class="drive-panel" hidden>
@@ -51,6 +56,7 @@
         <button id="driveRight" class="steer" type="button" aria-label="Move right">▶</button>
         <button id="hop" type="button" title="Hop (Up arrow or W)" aria-keyshortcuts="ArrowUp W" hidden>HOP</button>
         <button id="digMode" type="button" title="Toggle Dig mode (E)" aria-keyshortcuts="E" aria-pressed="false" hidden>DIG</button>
+        <button id="buildMode" type="button" title="Toggle Build mode (B)" aria-keyshortcuts="B" aria-pressed="false" hidden>BUILD</button>
         <button id="park" type="button">END TURN</button>
       </div>
     </div>
