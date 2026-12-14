@@ -285,6 +285,7 @@ export class Arena{
       this.burstQueue=fan.map((spread,i)=>this.rifleRound(t,spread,i));
       this.updateRifle(0);
     }else this.shots.push(shot);
+    t.digging=false;this.tunnel=null;
     this.driveDir=this.driveVx=0;this.phase='shot';this.quiet=0;return true;
   }
   updateRifle(dt){
@@ -328,6 +329,7 @@ export class Arena{
   }
   startDrive(){
     if(this.phase!=='aim'||!this.activeUnit.hp)return false;
+    this.activeUnit.digging=false; this.tunnel=null;
     this.phase='drive'; this.driveTime=DRIVE_SECONDS; this.driveDir=0; this.driveVx=0; this.quiet=0; this.trackBite=0; this.trackDust=0;
     return true;
   }
@@ -336,6 +338,7 @@ export class Arena{
   }
   endDrive(){
     if(this.phase!=='drive')return false;
+    this.activeUnit.digging=false;this.tunnel=null;
     this.phase='rollout'; this.driveDir=0; this.quiet=0; return true;
   }
   driveTank(t,dt){
@@ -382,18 +385,61 @@ export class Arena{
   }
   walk(t,dt){
     const dir=this.driveDir,wet=this.water.at(t.x,t.y-5)>.3;
+    t.digging=false;
+    if(!dir||t.air)this.tunnel=null;
     const target=dir*(wet?56:104)*(t.air?.63:1);
     this.driveVx+=clamp(target-this.driveVx,-620*dt,620*dt);
     if(Math.abs(this.driveVx)<.01){this.driveVx=0;return;}
-    const x=clamp(t.x+this.driveVx*dt,-8,W+8),front=x+Math.sign(this.driveVx)*4;
-    const blocked=y=>this.solid(front,y-2)||this.solid(front,y-9)||this.solid(front,y-15);
-    if(blocked(t.y)){
+    const x=clamp(t.x+this.driveVx*dt,-8,W+8),facing=Math.sign(this.driveVx),front=x+facing*4;
+    const blocked=(px,y)=>{
+      if(px<0||px>=W)return false;
+      const col=Math.floor(px/C);
+      for(let row=Math.max(0,Math.floor((y-20)/C));row<=Math.min(M-1,Math.floor((y-1)/C));row++)
+        if(this.ground[row*N+col])return true;
+      return false;
+    };
+    if(blocked(front,t.y)){
       let step=2;
-      while(step<=8&&(blocked(t.y-step)||this.solid(t.x,t.y-step-15)))step+=2;
-      if(step>8||t.air){this.driveVx=0;return;}
+      while(step<=8&&(blocked(front,t.y-step)||blocked(t.x,t.y-step)))step+=2;
+      if(step>8||t.air){
+        this.driveVx=0;
+        if(dir===facing&&!t.air&&this.phase==='drive')this.digTunnel(t,front,dir,dt,wet);
+        return;
+      }
       t.y-=step;
     }
+    this.tunnel=null;
     t.roll=(t.roll??0)+x-t.x;t.x=x;
+  }
+  digTunnel(t,front,dir,dt,wet){
+    const col=Math.floor(front/C),top=Math.max(1,Math.floor((t.y-20)/C));
+    const bottom=Math.min(M-3,Math.floor((t.y-1)/C));
+    if(col<1||col>=N-1||bottom<top){this.tunnel=null;return;}
+    // Cut only a standing-height slice of exposed soil or loose rubble.
+    // Buildings and bridge supports are obstacles, not diggable materials.
+    for(let row=top;row<=bottom;row++){
+      const mat=this.ground[row*N+col];
+      if(mat&&mat!==1&&mat!==5){this.tunnel=null;return;}
+    }
+    const job=this.tunnel?.col===col&&this.tunnel.dir===dir?this.tunnel:{col,dir,time:0};
+    this.tunnel=job;t.digging=true;t.digDir=dir;
+    t.digSwing=(t.digSwing??0)+dt*20;
+    job.time+=dt;
+    if(job.time<(wet?.23:.14))return;
+    let removed=false;
+    const r=this.trackRandom;
+    for(let row=top;row<=bottom;row++){
+      const i=row*N+col,mat=this.ground[i];
+      if(!mat)continue;
+      this.ground[i]=0;this.surfaceWear.delete(i);removed=true;
+      if(this.dust.length<430){
+        const px=dir>0?col*C-.6:(col+1)*C+.6;
+        this.grit(px,row*C+2,-dir*(22+r()*37),-14-r()*42);
+        const p=this.dust.at(-1);p.material=mat;p.size=r()<.3?3:2;
+      }
+    }
+    this.tunnel=null;
+    if(removed){this.terrainRev++;this.detach();}
   }
   grindTrack(t,dir,straining,dt){
     const r=this.trackRandom,tx=t.x+dir*(straining?13:-9),roof=t.y+6;

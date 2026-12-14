@@ -214,3 +214,35 @@ test('large squad maps randomise geometry, supported terrain and spawns by seed'
   }
   assert.ok(shapes.size>7);assert.ok(layouts.size>25);assert.ok(pools.size>20);
 });
+
+function digBank(dir,material=1,rise=52){
+  const a=new Arena(42,{squads:true,water:false});a.selectUnit(2);
+  for(let y=0;y<M;y++)for(let x=0;x<N;x++)
+    a.ground[y*N+x]=y>=320/C?1:(x*C<600)===(dir<0)&&y>=(320-rise)/C?material:0;
+  a.terrainRev++;
+  for(const u of a.tanks){u.x=dir>0?150:1050;u.y=320-u.foot;}
+  const t=a.activeUnit;t.x=600-dir*22;t.y=318;
+  a.startDrive();return [a,t];
+}
+test('infantry cut a narrow tunnel into steep banks from either side without removing the roof',()=>{
+  for(const dir of [-1,1]){
+    const [a,t]=digBank(dir);
+    a.steer(dir);advance(a,.33);
+    assert.ok(t.digging);assert.equal(a.material(600+dir*10,307),1);
+    advance(a,2.5);
+    assert.ok(dir*(t.x-600)>28);
+    assert.equal(a.material(600+dir*22,307),0);
+    assert.equal(a.material(600+dir*22,292),1);
+    assert.equal(a.material(600+dir*22,320),1);
+    assert.ok(Math.abs(t.y-318)<2);
+    a.steer(0);advance(a,.25);const rev=a.terrainRev;
+    advance(a,.6);assert.equal(a.terrainRev,rev);assert.equal(t.digging,false);
+    a.steer(-dir);advance(a,2.5);assert.ok(dir*(t.x-600)<0,'can walk back out');
+  }
+});
+test('infantry climb walkable steps without digging and cannot dig through masonry',()=>{
+  const [a,t]=digBank(1,1,4);a.steer(1);advance(a,.6);
+  assert.ok(t.x>620);assert.equal(a.terrainRev,1);
+  const [b,u]=digBank(1,2);b.steer(1);advance(b,1.2);
+  assert.ok(u.x<600);assert.equal(u.digging,false);assert.equal(b.terrainRev,1);
+});

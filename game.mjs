@@ -205,7 +205,7 @@ function tank(t,active){
 }
 function infantry(t,active){
   if(t.broken||t.y>=H+16)return;
-  const colour=colours[t.i],facing=t.i?-1:1,step=Math.sin((t.roll??0)*.42)*3;
+  const colour=colours[t.i],facing=t.digging?t.digDir:t.i?-1:1,step=Math.sin((t.roll??0)*.42)*3;
   ctx.save();ctx.translate(Math.round(t.x),Math.round(t.y));
   ctx.strokeStyle=colour;ctx.fillStyle='#122a37';ctx.lineWidth=1.7;ctx.lineCap='round';
   ctx.beginPath();ctx.roundRect(-3.5,-13,7,9,2);ctx.fill();ctx.stroke();
@@ -214,7 +214,11 @@ function infantry(t,active){
   ctx.fillStyle='#122a37';ctx.fillRect(facing<0?-3:0,-16,3,1);
   const a=t.angle*Math.PI/180;
   ctx.strokeStyle=colour;ctx.lineWidth=t.shell==='rocket'?2.55:1.5;ctx.beginPath();
-  ctx.moveTo(0,-8);ctx.lineTo(Math.cos(a)*10*facing,-8-Math.sin(a)*10);ctx.stroke();
+  if(t.digging){
+    const swing=reduced.matches?0:Math.sin(t.digSwing)*.6,side=facing;
+    ctx.moveTo(1*side,-10);ctx.lineTo(8*side,-8+6*swing);ctx.stroke();
+    ctx.fillStyle='#d7bc86';ctx.fillRect(side*9-1,-10+6*swing,3,4);
+  }else{ctx.moveTo(0,-8);ctx.lineTo(Math.cos(a)*10*facing,-8-Math.sin(a)*10);ctx.stroke();}
   ctx.restore();
   ctx.fillStyle=colour;ctx.textAlign='center';ctx.font=(active?'bold 13':'10')+'px monospace';
   ctx.fillText((active?'▼ ':'')+unitLabel(t)+(t.submerged?' · UNDER':''),t.x,t.y-29);
@@ -244,14 +248,14 @@ function paint(now){
   const a=arena, t=a.activeUnit;
   if(!reduced.matches)atmosphere.paint(ctx);
   paintSpray(a);
-  if(a.phase==='drive'&&t.hp&&t.shell==='rifle'){
+  if(a.phase==='drive'&&t.hp&&!t.digging&&t.shell==='rifle'){
     const points=a.rifleGuide(t);
     ctx.save();ctx.setLineDash([6,4]);ctx.beginPath();
     ctx.moveTo(points[0].x,points[0].y);
     for(let i=1;i<points.length;i++)ctx.lineTo(points[i].x,points[i].y);
     ctx.strokeStyle='#0b1624';ctx.lineWidth=4;ctx.stroke();
     ctx.strokeStyle=colours[t.i];ctx.lineWidth=1.5;ctx.stroke();ctx.restore();
-  }else if(a.phase==='drive'&&t.hp){
+  }else if(a.phase==='drive'&&t.hp&&!t.digging){
     const s=a.launch(t);ctx.fillStyle=colours[a.player];
     for(let i=1;i<=6;i++){
       const d=i*.055, x=s.x+s.vx*d+(t.shell==='rocket'?.9:2.5)*a.wind*d*d,y=s.y+s.vy*d+G*(t.shell==='rocket'?.24:.5)*d*d;
@@ -341,7 +345,7 @@ function hud(){
   if(running){
     const next=arena.driveTime.toFixed(1)+'s';
     if($('driveTime').textContent!==next){$('driveTime').textContent=next;$('driveGauge').value=arena.driveTime;}
-    const tip=t.submerged?'Submerged! Get back to air.':t.kind==='tank'?'Hold a direction to drive. Fire once or end turn.':'Move into cover. Fire once or end turn.';
+    const tip=t.submerged?'Submerged! Get back to air.':t.kind==='tank'?'Hold a direction to drive. Fire once or end turn.':t.digging?'Digging… keep holding to tunnel.':'Hold into steep soil to dig. Fire once or end turn.';
     if($('tip').textContent!==tip)$('tip').textContent=tip;
   }
   const ready=arena.phase==='aim';
