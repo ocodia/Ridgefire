@@ -77,13 +77,28 @@ test('a high dry drop is fatal and splashes only on landing; a low drop is safe'
   }
 });
 
-test('a lethal rifle hit sprays pixels once; surviving hits and drowning do not',()=>{
+test('rifle hits spray droplets, lethal hits burst once, and drowning does neither',()=>{
   const {a,u}=setup(),owner=a.team(1)[2].id;
   u.x=800;
   const hit=()=>{a.bullets.push({x:u.x-12,y:u.y-7,vx:900,vy:0,owner,age:.3});step(a,4);};
-  hit();assert.ok(u.hp>0);assert.equal(a.splatter.length,0);
-  u.hp=1;hit();assert.equal(u.hp,0);assert.ok(a.splatter.length>0);
+  hit();assert.equal(u.hp,55);assert.equal(a.splatter.length,4);
+  assert.ok(a.splatter.every(p=>!p.chunk));
+  u.hp=1;hit();assert.equal(u.hp,0);assert.equal(a.splatter.length,22);
   const count=a.splatter.length;a.breakUnit(u,u.x,u.y,'rifle');assert.equal(a.splatter.length,count);
   const dry=new Arena(42,{squads:true,water:false});
   const inf=dry.team(0)[2];inf.hp=0;dry.breakUnit(inf);assert.equal(dry.splatter.length,0);
+});
+
+test('the helicopter can lift a friendly tank, keep it over the handoff and set it down',()=>{
+  const {a,h,u}=setup(),tank=a.team(0)[0],enemy=a.team(1)[0];
+  u.x=125; tank.x=504;enemy.x=500;
+  assert.equal(a.ropeTarget(h),tank);
+  assert.ok(a.toggleRope());assert.equal(tank.carriedBy,h.id);assert.equal(enemy.carriedBy,undefined);
+  a.steerFlight(-1);step(a,110);a.steerFlight(0);a.steer(1);step(a,30);
+  assert.ok(tank.y<380&&tank.x<h.x);
+  a.endDrive();step(a,130);assert.equal(tank.carriedBy,h.id);
+  a.advanceTurn();assert.equal(a.selectUnit(tank.id),false);
+  assert.ok(a.selectUnit(h.id));assert.ok(a.startDrive());assert.ok(a.toggleRope());
+  a.endDrive();step(a,250);
+  assert.ok(tank.hp);assert.equal(tank.carriedBy,null);assert.equal(tank.y+tank.foot,400);
 });

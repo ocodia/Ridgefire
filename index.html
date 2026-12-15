@@ -10,8 +10,8 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
-<link rel="stylesheet" href="./style.css?v=16">
-<script type="module" src="./game.mjs?v=16"></script>
+<link rel="stylesheet" href="./style.css?v=39">
+<script type="module" src="./game.mjs?v=39"></script>
 </head>
 <body>
 <main>
@@ -21,50 +21,66 @@
       <div id="wind" aria-label="Wind">WIND —</div>
       <div class="tank-score p2"><b>P2 <span id="wins2"></span></b><div class="squad" id="squad1" aria-label="Player 2 squad"></div></div>
     </div>
-    <div class="display"><canvas id="gpuScene" width="1104" height="512" aria-hidden="true" hidden></canvas><canvas id="field" width="1104" height="512" role="img" aria-label="Side-on battlefield with two squads, waterways, a bridge and buildings"></canvas>
+    <div class="display"><canvas id="gpuScene" width="1104" height="512" aria-hidden="true" hidden></canvas><canvas id="field" tabindex="-1" width="1104" height="512" role="img" aria-label="Side-on battlefield with two squads, waterways, a bridge and buildings"></canvas>
     <output id="perf" aria-live="off" aria-label="Performance">Starting experiment…</output>
     <div class="camera" role="group" aria-label="Battlefield camera">
       <label for="pan">MAP</label><input id="pan" type="range" min="0" aria-label="Pan battlefield">
       <button id="focusUnit" type="button" title="Follow the selected unit">Focus unit</button>
     </div>
     <div id="result" hidden><p>ROUND OVER</p><strong id="winner"></strong><button id="again" type="button">Rematch</button></div></div>
-    <div class="readout"><strong id="turn" aria-live="polite">Player 1</strong><span id="tip">Pick a shot or a drive.</span></div>
+    <div class="readout"><strong id="turn" aria-live="polite">Player 1</strong><span id="tip">Pick a shot or a drive.</span><div id="unitKeys" aria-label="Keys for selected unit"></div></div>
   </section>
   <section class="controls" aria-label="Turn controls">
+    <div id="infantryModes" role="group" aria-label="Infantry mode" hidden>
+      <span aria-hidden="true">MODE</span>
+      <button type="button" data-infantry-mode="excavate" aria-pressed="false" aria-keyshortcuts="E" title="Excavate (E)">Excavate</button>
+      <button type="button" data-infantry-mode="build" aria-pressed="false" aria-keyshortcuts="B" title="Build (B)">Build</button>
+      <button type="button" data-infantry-mode="fill" aria-pressed="false" aria-keyshortcuts="F" title="Fill (F)">Fill</button>
+      <button type="button" data-infantry-mode="fire" aria-pressed="true" aria-keyshortcuts="T" title="Fire mode (T)">Fire</button>
+    </div>
     <fieldset id="controls">
       <label class="control-chip range-chip" for="angle" title="Angle">
         <svg class="control-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13h12M3 13 13 3M7 13a4 4 0 0 0-1.2-2.8"/></svg><input id="angle" aria-label="Angle" type="range" min="5" max="175" value="55"><output id="angleValue" for="angle">55°</output>
       </label>
       <label class="control-chip range-chip" for="power" title="Power">
-        <svg class="control-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 2-5 7h4l-1 5 5-7H8l1-5Z"/></svg><input id="power" aria-label="Power" type="range" min="15" max="100" value="68"><output id="powerValue" for="power">68%</output>
+        <svg class="control-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 2-5 7h4l-1 5 5-7H8l1-5Z"/></svg><input id="power" aria-label="Power" aria-keyshortcuts="J L" type="range" min="15" max="100" value="68"><output id="powerValue" for="power">68%</output>
       </label>
       <label class="control-chip round-chip" for="shell" title="Round type">
         <svg class="control-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12V7l3-5 3 5v5M4 12h8v2H4z"/></svg><select id="shell" aria-label="Round type"></select>
         <svg class="round-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>
       </label>
-      <button id="fire" type="button">FIRE</button>
+      <button id="fire" type="button" aria-keyshortcuts="Space">FIRE</button>
+      <button id="fillSoil" type="button" aria-keyshortcuts="Space" title="Hold to spray soil (Space)" hidden>SPRAY SOIL</button>
     </fieldset>
     <fieldset id="buildDeck" hidden aria-label="Building controls">
-      <label class="control-chip range-chip build-range" for="buildAngle"><span>Angle</span><input id="buildAngle" aria-label="Build angle" type="range" min="-45" max="90" step="5" value="0"><output id="buildAngleValue" for="buildAngle">0°</output></label>
-      <label class="control-chip range-chip build-range" for="buildLength"><span>Length</span><input id="buildLength" aria-label="Build length" type="range" min="24" max="192" step="4" value="96"><output id="buildLengthValue" for="buildLength">96</output></label>
+      <label id="shapeChoice" class="control-chip round-chip" for="buildShape"><select id="buildShape" aria-label="Structure type"><option value="shelter">Shelter</option><option value="beam">Wall / bridge</option></select></label>
+      <label class="control-chip range-chip build-range shelter-range" for="shelterWidth" hidden><span>Width</span><input id="shelterWidth" aria-label="Shelter width" type="range" min="40" max="112" step="4" value="72"><output id="shelterWidthValue" for="shelterWidth">72</output></label>
+      <label class="control-chip range-chip build-range shelter-range" for="shelterHeight" hidden><span>Height</span><input id="shelterHeight" aria-label="Shelter height" type="range" min="36" max="64" step="4" value="40"><output id="shelterHeightValue" for="shelterHeight">40</output></label>
+      <label class="control-chip range-chip build-range shelter-range" for="shelterOffset" hidden><span>Position</span><input id="shelterOffset" aria-label="Shelter position" type="range" min="-144" max="144" step="4" value="56"><output id="shelterOffsetValue" for="shelterOffset">56</output></label>
+      <label class="control-chip range-chip build-range beam-range" for="buildAngle"><span>Angle</span><input id="buildAngle" aria-label="Build angle" type="range" min="-45" max="90" step="5" value="0"><output id="buildAngleValue" for="buildAngle">0°</output></label>
+      <label class="control-chip range-chip build-range beam-range" for="buildLength"><span>Length</span><input id="buildLength" aria-label="Build length" type="range" min="24" max="192" step="4" value="96"><output id="buildLengthValue" for="buildLength">96</output></label>
       <button id="placeBuild" type="button">PLACE</button>
     </fieldset>
     <fieldset id="strikeDeck" hidden aria-label="Air support controls">
       <label class="control-chip round-chip" for="strikeType" title="Strike type">
-        <select id="strikeType" aria-label="Strike type"><option value="fire">Napalm</option><option value="split">Split ×5</option></select>
+        <select id="strikeType" aria-label="Strike type"><option value="fire">Napalm</option><option value="split">Split ×5</option><option value="bunker">Bunker buster</option></select>
       </label>
       <label class="control-chip range-chip build-range" for="strikeTarget"><span>Target</span><input id="strikeTarget" aria-label="Strike target" type="range" min="0" max="2880" step="4" value="1440"><output id="strikePos" for="strikeTarget">50%</output></label>
       <button id="callStrike" type="button">CALL</button>
     </fieldset>
     <div class="drivebar">
-      <button id="drive" type="button">START TURN</button>
+      <button id="drive" type="button" aria-keyshortcuts="Enter">START TURN</button>
       <div id="drivePanel" class="drive-panel" hidden>
         <button id="driveLeft" class="steer" type="button" aria-label="Move left">◀</button>
         <div class="drive-clock"><span id="driveTime" aria-hidden="true">30.0s</span><progress id="driveGauge" aria-label="Turn time remaining" max="30" value="30"></progress></div>
         <button id="driveRight" class="steer" type="button" aria-label="Move right">▶</button>
         <div id="waterKeys" hidden>
-          <button id="hop" type="button" title="Hop (Up arrow or W)" aria-keyshortcuts="ArrowUp W">HOP</button>
-          <button id="swimDown" type="button" title="Hold to dive (Down arrow or S)" aria-keyshortcuts="ArrowDown S" hidden>DIVE</button>
+          <button id="hop" type="button" title="Jump (Enter)" aria-keyshortcuts="Enter">HOP</button>
+          <button id="swimDown" type="button" title="Hold to dive (Down arrow)" aria-keyshortcuts="ArrowDown" hidden>DIVE</button>
+        </div>
+        <div id="climbKeys" hidden aria-label="Shelter ladder">
+          <button id="climbUp" type="button" aria-label="Climb up" title="Hold to climb (W or Up arrow)">CLIMB ▲</button>
+          <button id="climbDown" type="button" aria-label="Climb down" title="Hold to climb (Down arrow)">CLIMB ▼</button>
         </div>
         <div id="flightKeys" hidden aria-label="Helicopter altitude controls">
           <button id="flightUp" type="button" aria-label="Rise" title="Hold to rise (Up or W)">RISE</button>
@@ -74,17 +90,20 @@
           <button id="ropeAction" type="button" aria-keyshortcuts="G">PICK UP</button>
         </div>
         <output id="flightReadout" hidden aria-label="Helicopter fuel and passenger"></output>
-        <div id="digSlope" hidden aria-label="Tunnel slope">
+        <div id="digSlope" hidden aria-label="Shovel and tunnel slope">
+          <button id="shovel" type="button" aria-keyshortcuts="Space" title="Hold to use the shovel (Space)" hidden>SHOVEL</button>
           <button id="digUp" type="button" aria-label="Dig upwards" title="Hold to angle the tunnel up">↗</button>
           <button id="digDown" type="button" aria-label="Dig downwards" title="Hold to angle the tunnel down">↘</button>
         </div>
-        <button id="digMode" type="button" title="Toggle Dig mode (E)" aria-keyshortcuts="E" aria-pressed="false" hidden>DIG</button>
         <button id="buildMode" type="button" title="Toggle Build mode (B)" aria-keyshortcuts="B" aria-pressed="false" hidden>BUILD</button>
-        <button id="park" type="button">END TURN</button>
+        <button id="park" type="button" aria-keyshortcuts="X">END TURN</button>
       </div>
     </div>
     <div class="actions" aria-label="Display and game controls">
+      <button id="shaftLadder" type="button" aria-keyshortcuts="H" hidden>LADDER</button>
+      <button id="evaporator" type="button" aria-keyshortcuts="V" hidden>EVAP ×8</button>
       <button id="strikeMode" type="button" title="Air support (R)" aria-keyshortcuts="R" aria-pressed="false" hidden>AIR ×2</button>
+      <button id="keyboardHelp" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
       <details id="settings">
         <summary><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12M5 2v4m6 0v4m-5 0v4"/></svg>Settings</summary>
         <div class="settings-panel" role="group" aria-label="Settings">
@@ -100,6 +119,27 @@
       </details>
     </div>
   </section>
+  <dialog id="keyHelp" aria-labelledby="keyHelpTitle">
+    <h2 id="keyHelpTitle">Keyboard shortcuts</h2>
+    <dl>
+      <dt>1–9 / Enter</dt><dd>Pick a squad unit / Start turn</dd>
+      <dt>A D / ← →</dt><dd>Walk, drive or fly sideways</dd>
+      <dt>E / B / F / T</dt><dd>Infantry: choose Excavate, Build, Fill or Fire. Hold Space to use the shovel in Excavate or spray soil in Fill.</dd>
+      <dt>H</dt><dd>Build mode: place or extend a ladder in a clear shaft.</dd>
+      <dt>V</dt><dd>Infantry: place a persistent evaporator at your feet. Eight per team.</dd>
+      <dt>W / S</dt><dd>Aim up / down. Near a ladder, W climbs up. In Excavate, W/S angle the cut. Helicopter: rise / descend.</dd>
+      <dt>Enter</dt><dd>Jump during the turn where the unit can hop, including at the water surface.</dd>
+      <dt>↑ / ↓</dt><dd>Quick aim (4° per step). Infantry still use arrows to climb ladders and ↓ to dive. Helicopter: rise / descend.</dd>
+      <dt>I K / J L</dt><dd>Raise/lower aim / Decrease/increase power (hold Shift for bigger steps)</dd>
+      <dt>Q / Space</dt><dd>Cycle weapon / Fire, plant, place or call</dd>
+      <dt>E / B / R / G</dt><dd>Dig / Build / Air support / Rope pickup or drop</dd>
+      <dt>Build or air support</dt><dd>Shelter: J L width, I K height, U O position. Wall/bridge: J L angle, I K length. Air: J L target, Q strike.</dd>
+      <dt>X / Esc</dt><dd>End turn / Cancel Build or Air support</dd>
+      <dt>[ ] / C</dt><dd>Pan / Follow selected unit</dd>
+      <dt>Tab / Enter</dt><dd>Reach and use any control, including Settings and Rematch</dd>
+    </dl>
+    <form method="dialog"><button autofocus>Close</button></form>
+  </dialog>
 </main>
 </body>
 </html>

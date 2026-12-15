@@ -17,7 +17,7 @@ for(const dir of [-1,1])test('infantry can dig through a building wall in direct
   a.steer(dir);step(a,85);
   assert.equal(a.material(406,310),2,'walking should not damage the wall');
   assert.ok(dir*(t.x-406)<0);
-  a.toggleDig();step(a,340);
+  a.toggleDig();a.setShovel(true);a.steer(dir);step(a,340);
   assert.ok(dir*(t.x-406)>12,'infantry pass through the breach');
   assert.notEqual(a.material(406,310),2);
   assert.ok(a.chunks.length||a.ground.includes(5),'unsupported wall leaves rubble');
@@ -25,7 +25,7 @@ for(const dir of [-1,1])test('infantry can dig through a building wall in direct
 test('built walls can be breached, but the helipad remains protected',()=>{
   for(const material of [7,HELIPAD]){
     const {a,t}=scene(1,material);
-    a.toggleDig();a.steer(1);step(a,300);
+    a.toggleDig();a.setShovel(true);a.steer(1);step(a,300);
     if(material===7)assert.ok(t.x>420);
     else {assert.ok(t.x<400);assert.equal(a.material(406,310),HELIPAD);}
   }
@@ -33,7 +33,7 @@ test('built walls can be breached, but the helipad remains protected',()=>{
 test('a diagonal cut can remove a building tile while preserving its next footing',()=>{
   const {a,t}=scene();
   t.x=396;
-  a.toggleDig();a.steer(1);a.setDigPitch(-1);
+  a.toggleDig();a.setShovel(true);a.steer(1);a.setDigPitch(-1);
   // This supported wall gives the angled tunnel a step to stand on.
   const topBefore=t.y;
   step(a,40);

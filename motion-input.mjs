@@ -58,3 +58,37 @@ export function bindMotionInputs(doc,win,bindings,clearSteering){
   }
   return reset;
 }
+
+const aimDirections={KeyW:1,KeyI:1,ArrowUp:1,KeyS:-1,KeyK:-1,ArrowDown:-1};
+export function aimKeyStep(code,shift=false){
+  const coarse=code==='ArrowUp'||code==='ArrowDown';
+  return (aimDirections[code]??0)*(coarse?(shift?8:4):(shift?4:1));
+}
+
+// Gameplay shortcuts never swallow browser modifiers, or native slider/select
+// controls. Confirming with Space only applies from the battlefield.
+export function gameKeyCommand(e,{phase,kind,mode='',editing=false,nativeAction=false,verticalReserved=false}={}){
+  if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||e.defaultPrevented)return null;
+  if(e.code==='Escape'&&phase==='drive'&&mode)return 'cancelMode';
+  if(editing)return null;
+  if(e.key==='?')return 'showKeys';
+  if(e.code==='KeyC')return 'focusUnit';
+  if(e.code==='BracketLeft'||e.code==='BracketRight')return 'pan';
+  if(phase==='aim'&&/^(Digit|Numpad)[1-9]$/.test(e.code))return 'pickUnit';
+  if(phase==='aim'&&e.code==='Enter'&&!nativeAction)return 'startTurn';
+  if(phase==='over'&&e.code==='Enter'&&!nativeAction)return 'rematch';
+  if(phase!=='drive')return null;
+  if(e.code==='Enter'&&!nativeAction&&['infantry','tank'].includes(kind))return 'hop';
+  if(!mode&&['tank','infantry'].includes(kind)){
+    if(['KeyW','KeyS'].includes(e.code)&&!verticalReserved)return 'shotAngle';
+    if(!verticalReserved&&['ArrowUp','ArrowDown'].includes(e.code))return 'shotAngle';
+  }
+  if(e.code==='KeyX')return 'endTurn';
+  if(e.code==='Space'&&!nativeAction)return 'confirmAction';
+  if(e.code==='KeyQ'&&mode!=='build')return 'cycleRound';
+  if(mode==='strike'&&['ArrowLeft','ArrowRight','KeyJ','KeyL','KeyA','KeyD'].includes(e.code))return 'strikeTarget';
+  if(mode==='build'&&['KeyJ','KeyL','KeyI','KeyK','KeyU','KeyO'].includes(e.code))return 'adjustBuild';
+  if(!mode&&['KeyI','KeyK'].includes(e.code))return 'shotAngle';
+  if(!mode&&['KeyJ','KeyL'].includes(e.code))return 'shotPower';
+  return null;
+}

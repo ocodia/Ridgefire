@@ -141,9 +141,10 @@ fieldset[hidden],.drivebar[hidden]{display:none}
 
 fieldset[hidden]{display:none!important}
 
-#digSlope{display:grid;gap:3px}
+#digSlope{display:grid;grid-template-columns:minmax(61px,1fr) 30px;gap:3px}
 #digSlope[hidden]{display:none}
 #digSlope button{padding:0;min-height:22px;line-height:1;border-radius:5px;color:var(--active)}
+#digSlope #shovel{grid-row:1 / span 2;align-self:stretch;padding:0 3px;font-size:11px}
 #digSlope button.is-held{color:#09151d;background:var(--active)}
 .drive-panel.flight-controls{grid-template-columns:minmax(30px,1fr) minmax(32px,1fr) minmax(30px,1fr) minmax(92px,2.3fr) minmax(55px,1.35fr)}
 #flightKeys{display:flex;gap:3px}#flightKeys[hidden],#flightReadout[hidden]{display:none}#flightKeys button{touch-action:none;flex:1;padding-inline:3px;font-size:11px}#flightReadout{grid-column:1/-1;grid-row:2;font-size:11px;color:var(--muted)}
@@ -179,3 +180,61 @@ fieldset[hidden]{display:none!important}
 #field{position:relative}
 #perf{position:absolute;z-index:1;inset:6px auto auto 8px;background:#101c29e8;border:1px solid #384d5e;border-radius:5px;padding:5px 7px;color:#cfebed;font-size:11px;pointer-events:none;font-variant-numeric:tabular-nums}
 @media(max-width:600px){#perf{top:41px;left:7px;font-size:10px}}
+
+#keyHelp{max-width:min(580px,calc(100vw - 36px));max-height:85vh;overflow:auto;background:#101c29;color:#e9f3f7;border:1px solid #547181;border-radius:10px;padding:16px 20px}
+#keyHelp::backdrop{background:#050912bf}
+#keyHelp h2{font-size:17px;margin:0 0 12px}
+#keyHelp dl{display:grid;grid-template-columns:minmax(84px,1fr) 2.4fr;gap:8px 12px;font-size:13px;margin:0 0 16px}
+#keyHelp dt{color:#fff1a6}#keyHelp dd{margin:0}
+#keyHelp form{text-align:end}
+
+.readout{flex-wrap:wrap;row-gap:4px}
+#unitKeys{flex:1 0 100%;font-size:clamp(10px,1.5vw,12px);color:#d5e5ed;line-height:1.4}
+#buildDeck .control-chip[hidden]{display:none}
+#buildDeck .round-chip select{padding-inline:8px;appearance:auto}
+.controls:has(#drivePanel:not([hidden])) #buildDeck.with-shapes{grid-template-columns:minmax(90px,.75fr) repeat(2,minmax(0,1fr)) auto}
+.controls:has(#drivePanel:not([hidden])) #buildDeck.shelter-deck{grid-template-columns:minmax(90px,.75fr) repeat(3,minmax(0,1fr)) auto}
+@media(max-width:1180px){
+  .controls:has(#buildDeck:not([hidden])){flex-wrap:wrap}
+  .controls:has(#buildDeck:not([hidden])) .drivebar{flex:1 1 auto}
+  #buildDeck.with-shapes{flex:1 0 100%}
+}
+@media(max-width:560px){
+  .controls:has(#drivePanel:not([hidden])) #buildDeck:is(.with-shapes,.shelter-deck){grid-template-columns:repeat(2,minmax(0,1fr))}
+  #placeBuild{grid-column:auto}
+  .readout span{margin-left:auto}
+}
+
+#climbKeys{display:grid;gap:3px}
+#climbKeys[hidden]{display:none}
+#climbKeys button{min-height:26px;padding:0 4px;color:var(--active);font-size:10px;font-weight:bold}
+
+.drive-panel.dig-controls{grid-template-columns:minmax(29px,1fr) minmax(35px,1fr) minmax(29px,1fr) 30px 37px 33px 44px 60px}
+#fillSoil{touch-action:none;user-select:none;color:var(--active);font-size:10px;font-weight:bold;padding-inline:2px}
+#shovel,#fillSoil{touch-action:none}
+#shovel.is-held,#fillSoil.is-held{background:var(--active);color:#09151d}
+@media(max-width:440px){
+ .drive-panel.dig-controls{grid-template-columns:minmax(26px,1fr) minmax(28px,1fr) minmax(26px,1fr) 26px 34px 29px 37px 53px}
+}
+
+[data-unit].benched:disabled{opacity:.52;filter:saturate(.35)}
+
+.controls.infantry-tools{flex-wrap:wrap;row-gap:5px}
+#infantryModes{flex:0 0 100%;display:flex;gap:5px;align-items:center}
+#infantryModes[hidden]{display:none}
+#infantryModes span{font-size:10px;color:var(--muted);letter-spacing:.08em;margin-right:3px}
+#infantryModes button{min-height:31px;padding:4px 13px;border-radius:5px;font-size:12px}
+#infantryModes button[aria-pressed="true"]{color:#09151d;background:var(--active);font-weight:800}
+.controls #controls.fill-controls{grid-template-columns:minmax(100px,1fr) minmax(95px,145px)}
+#controls.fill-controls [hidden]{display:none}
+#controls .fill-controls button,#fillSoil{min-height:44px}
+#fillSoil{font-size:12px}
+.drive-panel.infantry-movement{grid-template-columns:minmax(30px,1fr) minmax(32px,1fr) minmax(30px,1fr) minmax(33px,.8fr) minmax(64px,1fr)}
+@media(max-width:440px){
+ #infantryModes button{flex:1;padding-inline:5px}
+ #infantryModes span{display:none}
+}
+
+#waterKeys button{white-space:normal;padding-inline:2px}
+
+.drive-panel.infantry-movement:has(#digSlope:not([hidden])){grid-template-columns:minmax(30px,1fr) minmax(33px,1fr) minmax(30px,1fr) minmax(94px,1.6fr) minmax(57px,1fr)}

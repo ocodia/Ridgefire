@@ -1,4 +1,4 @@
-import {W,H,clamp,seeded} from './physics.mjs?v=16';
+import {W,H,clamp,seeded} from './physics.mjs?v=39';
 
 const CELL=6,NX=Math.ceil(W/CELL),NY=Math.ceil(H/CELL),SIZE=NX*NY,DT=1/30;
 const field=()=>new Float32Array(SIZE);
@@ -148,6 +148,19 @@ export class Atmosphere {
         if(ax<1||ay<1||ax>NX-2||ay>NY-2)continue;
         air.deposit(ax,ay,.29/count+.065,.095/count,clamp(s.vx*.012,-2.8,2.8)/count,clamp(s.vy*.009,-2.8,2.8)/count,1.35);
       }
+    }
+    // Cool smoke keeps rising after the little flames are gone. Both
+    // renderers use the same velocity and terrain/water mask.
+    for(const f of arena.craterEmbers??[]){
+      const x=f.x/CELL-.5,y=this.openY(x,(f.y-6)/CELL);
+      const remaining=f.life/f.max,strength=.28*remaining;
+      air.deposit(x+(r()-.5)*.85,y,strength,.095*remaining,this.wind*.075,-.75,1.6);
+    }
+    for(const e of arena.evaporators??[]){
+      if(e.steam<.025)continue;
+      const x=e.x/CELL-.5,y=this.openY(x,e.vent/CELL);
+      air.deposit(x+(r()-.5)*.9,y,.93*e.steam,.1*e.steam,this.wind*.09,-2.2,2.4);
+      air.deposit(x+(r()-.5)*2.2,y-1,.44*e.steam,.04*e.steam,this.wind*.08,-1.8,1.9);
     }
     for(const f of arena.fireEffects?.()??arena.fires??[]){
       const x=f.x/CELL-.5,y=f.timber?(f.y+7)/CELL:this.openY(x,(f.y-8)/CELL);

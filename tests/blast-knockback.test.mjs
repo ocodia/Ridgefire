@@ -76,3 +76,45 @@ test('an infantryman well inside a large blast visibly tumbles and travels sever
     assert.equal(u.blastAngle,0);
   }
 });
+
+test('blast daze benches the infantry for its team’s next complete turn',()=>{
+  const a=setup(),u=a.team(0)[2];u.x=1115;u.hp=100;
+  a.blast(1100,u.y-8,'he');
+  assert.ok(u.blastAir);assert.ok(!u.dazed);
+  for(let k=0;k<240&&u.blastAir;k++)a.step(dt);
+  assert.ok(u.hp>0&&!u.air);
+  assert.ok(u.dazed>=2&&u.dazed<=3);assert.ok(a.infantryProne(u));
+  assert.equal(a.selectUnit(u.id),false);
+  for(let k=0;k<400;k++)a.step(dt);
+  assert.equal(u.dazed,0,'the initial timer expired');
+  assert.ok(a.infantryProne(u),'still lying down while benched');
+  assert.equal(a.selectUnit(u.id),false);
+  a.advanceTurn();assert.equal(a.player,1);
+  a.turnCursor[0]=u.slot;
+  a.advanceTurn();assert.equal(a.player,0);
+  assert.notEqual(a.activeUnit,u,'automatic selection skips a dazed unit');
+  assert.ok(a.infantryProne(u));
+  assert.equal(a.selectUnit(u.id),false);
+  a.advanceTurn();a.advanceTurn();
+  assert.equal(a.infantryProne(u),false,'stands once available again');
+  assert.ok(a.selectUnit(u.id));assert.ok(a.startDrive());
+});
+
+test('a side with only dazed survivors skips that turn without losing',()=>{
+  const a=setup(),u=a.team(1)[2];
+  for(const t of a.team(1))if(t!==u)t.hp=0;
+  u.dazedThrough=1;
+  a.advanceTurn();
+  assert.equal(a.player,0);assert.equal(a.phase,'aim');
+  a.advanceTurn();assert.equal(a.player,1);assert.equal(a.activeUnit,u);
+  assert.ok(a.startDrive());
+});
+test('lethal blast hits burst into debris immediately and never start recovery',()=>{
+  const a=setup(),u=a.team(0)[2];u.x=1080;u.hp=1;
+  a.blast(1100,u.y-8,'he');
+  assert.equal(u.hp,0);
+  assert.ok(u.broken&&!u.dazed&&!u.blastAir);
+  assert.ok(a.wreck.some(f=>f.unit===u.id));
+  assert.ok(a.splatter.length>=26);
+  assert.equal(a.flashes.length,1);
+});

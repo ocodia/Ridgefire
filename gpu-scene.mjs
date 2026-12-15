@@ -1,7 +1,7 @@
 
-import {W,H,clamp} from './physics.mjs?v=16';
-import {WATER_WIDTH,WATER_HEIGHT} from './water.mjs?v=16';
-import {vapourGrid} from './atmosphere.mjs?v=16';
+import {W,H,clamp} from './physics.mjs?v=39';
+import {WATER_WIDTH,WATER_HEIGHT} from './water.mjs?v=39';
+import {vapourGrid} from './atmosphere.mjs?v=39';
 const {width:NX,height:NY}=vapourGrid, SIZE=NX*NY;
 export class GpuScene {
   static async open(canvas,failed){
@@ -25,7 +25,7 @@ export class GpuScene {
     if(!this.context)throw Error('WebGPU canvas unavailable');
     this.format=navigator.gpu.getPreferredCanvasFormat();
     this.context.configure({device:d,format:this.format,alphaMode:'opaque'});
-    const response=await fetch('./gpu-scene.wgsl?v=16');
+    const response=await fetch('./gpu-scene.wgsl?v=39');
     if(!response.ok)throw Error('GPU shader unavailable');
     const module=d.createShaderModule({code:await response.text()});
     const info=await module.getCompilationInfo();

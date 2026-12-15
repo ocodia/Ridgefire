@@ -95,6 +95,24 @@ test('an arcade rifle hits a visible unit but solid cover stops it',()=>{
     else assert.ok(e.hp<57);
   }
 });
+test('all ten rounds of an unobstructed close-range burst leave infantry on 10 HP',()=>{
+  const a=map(),t=a.team(0)[2],e=a.team(1)[2];a.turnCursor[0]=2;
+  t.x=240;t.y=307;t.angle=0;t.shell='rifle';e.x=264;e.y=307;
+  a.startDrive();assert.ok(a.fire());
+  advance(a,.65);
+  assert.equal(a.shotSerial,10);
+  assert.equal(e.hp,10);
+  assert.equal(a.splatter.length,40);
+});
+test('surviving an impact sheds droplets but zero damage does not',()=>{
+  const a=map(),u=a.team(0)[2],t=a.team(0)[0];
+  a.hurt(u,0,u.x-25,u.y,'blast');assert.equal(a.splatter.length,0);
+  a.hurt(u,21,u.x-25,u.y,'blast');assert.equal(u.hp,39);
+  assert.ok(a.splatter.length>=4&&a.splatter.every(p=>!p.chunk));
+  const count=a.splatter.length;
+  a.hurt(t,5,t.x-25,t.y,'rifle');assert.equal(a.splatter.length,count);
+  assert.ok(a.chips.length);
+});
 test('grenades bounce instead of exploding on first ground contact',()=>{
   const a=map();
   a.phase='shot';a.shots.push({x:143,y:313,vx:0,vy:100,type:'grenade',owner:0,age:.4});
@@ -150,14 +168,14 @@ test('rifle bullets travel on separate paths and the burst erodes soil',()=>{
   a.startDrive();a.fire();const b=a.bullets[0];
   assert.equal(b.x,240);assert.equal(b.y,299);
   advance(a,.075);
-  assert.ok(b.x>240&&b.y>299);
+  assert.ok(b.x>240&&Math.abs(b.y-299)>0.1);
   assert.ok(a.bullets.length>1);
   assert.notEqual(a.bullets[0].vy,a.bullets[1].vy);
   ready(a);assert.equal(a.shotSerial,10);
   assert.ok(a.ground.reduce((n,mat)=>n+Number(mat===1),0)<before);
 });
 
-test('rifle guide tracks the live centre round and stops at cover without damaging it',()=>{
+test('nominal rifle trace still detects cover while live rounds vary around it',()=>{
   const a=map(),t=a.team(0)[2];a.turnCursor[0]=2;
   t.x=240;t.y=307;t.angle=0;
   for(let row=67;row<80;row++)a.ground[row*N+66]=2;
@@ -169,7 +187,8 @@ test('rifle guide tracks the live centre round and stops at cover without damagi
   assert.ok(a.startDrive());
   assert.ok(a.fire());
   a.updateRifle(dt);
-  assert.deepEqual({x:a.bullets[0].x,y:a.bullets[0].y},guide[1]);
+  assert.notEqual(a.bullets[0].y,guide[1].y);
+  assert.ok(Math.abs(a.bullets[0].y-guide[1].y)<1);
 });
 
 test('each player can pick any living teammate before starting, including the same unit next turn',()=>{
@@ -250,7 +269,7 @@ test('infantry cut a narrow tunnel into steep banks from either side without rem
     const [a,t]=digBank(dir);
     a.steer(dir);advance(a,.65);
     assert.equal(t.digging,false);assert.equal(a.terrainRev,1);
-    assert.ok(a.toggleDig());advance(a,.08);
+    assert.ok(a.toggleDig());a.setShovel(true);a.steer(dir);advance(a,.08);
     assert.ok(t.digging);assert.equal(a.material(600+dir*10,307),1);
     advance(a,2.5);
     assert.ok(dir*(t.x-600)>28);
@@ -264,12 +283,22 @@ test('infantry cut a narrow tunnel into steep banks from either side without rem
     a.toggleDig();a.steer(-dir);advance(a,2.5);assert.ok(dir*(t.x-600)<0,'can walk back out');
   }
 });
+test('selecting Excavate does not dig until the shovel is held, and release stops cutting',()=>{
+  const [a,t]=digBank(1);
+  a.setShovel(true);assert.equal(a.shovelHeld,false,'not available in Fire');
+  assert.ok(a.toggleDig());a.steer(1);advance(a,1);
+  assert.equal(a.terrainRev,1);assert.ok(t.x<600);assert.equal(t.digging,false);
+  a.setShovel(true);advance(a,1);assert.ok(a.terrainRev>1);
+  a.setShovel(false);const rev=a.terrainRev;advance(a,1);
+  assert.equal(a.terrainRev,rev);assert.equal(t.digging,false);
+  a.setShovel(true);assert.ok(a.setInfantryMode('fire'));assert.equal(a.shovelHeld,false);
+});
 test('infantry climb walkable steps normally and only dig masonry in Dig mode',()=>{
   const [a,t]=digBank(1,1,4);a.steer(1);advance(a,.6);
   assert.ok(t.x>620);assert.equal(a.terrainRev,1);
   const [b,u]=digBank(1,2);b.steer(1);advance(b,.6);
   assert.ok(u.x<600);assert.equal(u.digging,false);assert.equal(b.terrainRev,1);
-  b.toggleDig();advance(b,1.2);assert.ok(u.x>600);assert.ok(b.terrainRev>1);
+  b.toggleDig();b.setShovel(true);b.steer(1);advance(b,1.2);assert.ok(u.x>600);assert.ok(b.terrainRev>1);
 });
 
 test('moving left or right changes the heading and the matching shot direction',()=>{
@@ -347,7 +376,7 @@ test('a shallow puddle does not lift infantry off the ground',()=>{
 test('Dig mode cuts a trench on flat ground and can deepen it without walking',()=>{
   const [a,t]=digBank(1,1,0);
   a.steer(1);advance(a,.5);assert.equal(a.terrainRev,1);
-  assert.ok(a.toggleDig());const entry=t.x;
+  assert.ok(a.toggleDig());a.setShovel(true);a.steer(1);const entry=t.x;
   advance(a,1.2);assert.ok(t.x>entry+20);assert.ok(t.y>=326);
   assert.equal(a.material(entry+12,324),0);
   assert.equal(a.material(entry+12,340),1);
@@ -431,7 +460,7 @@ test('infantry and tanks can hop from the water surface onto a nearby bank',()=>
 test('infantry can tunnel down and back up at an angle in either direction',()=>{
   for(const dir of [-1,1]){
     const [a,t]=digBank(dir);a.steer(dir);advance(a,.6);
-    assert.ok(a.toggleDig());
+    assert.ok(a.toggleDig());a.setShovel(true);a.steer(dir);
     const before=t.y,x=t.x;
     a.setDigPitch(1);advance(a,1);
     assert.ok(t.y>before+10,'tunnel goes down');
@@ -553,7 +582,7 @@ function fireBuildingMap(){
   return a;
 }
 const standingTiles=a=>a.ground.reduce((n,mat)=>n+Number(mat===2||mat===3),0);
-test('napalm spreads through a building and burns it down through the handoff',()=>{
+test('napalm spreads through timber across the handoff without consuming stone',()=>{
   const a=fireBuildingMap(),before=standingTiles(a);
   a.startDrive();assert.ok(a.toggleStrike());assert.ok(a.callStrike('fire',616));
   ready(a);assert.equal(a.phase,'aim');
@@ -563,9 +592,9 @@ test('napalm spreads through a building and burns it down through the handoff',(
   advance(a,1);
   assert.ok(a.structureFires.size>lit,'flame spreads past its original points of impact');
   advance(a,24);
-  assert.equal(standingTiles(a),0);
+  assert.ok(a.ground.includes(2),'grounded stone supports do not burn');
+  assert.ok(!a.ground.slice(248/C*N+536/C,248/C*N+696/C).includes(3),'the exposed timber roof burns away');
   assert.equal(a.structureFires.size,0);
-  assert.ok(a.ground.includes(5),'collapsed building leaves rubble');
 });
 test('a shell impact leaves surviving building material burning',()=>{
   const a=fireBuildingMap();
@@ -574,7 +603,7 @@ test('a shell impact leaves surviving building material burning',()=>{
   ready(a);
   assert.ok(a.structureFires.size>0);
   const afterImpact=standingTiles(a);assert.ok(afterImpact>0);
-  advance(a,24);assert.equal(standingTiles(a),0);
+  advance(a,24);assert.ok(!a.ground.includes(3));assert.ok(a.ground.includes(2));
 });
 test('rain and standing water put a building fire out before it consumes the building',()=>{
   for(const water of [false,true]){
@@ -615,7 +644,7 @@ test('a tank straddling the lips of a flooded trench settles instead of reversin
 
 test('portal fire consumes timber and drops the supported soil into a dug tunnel',()=>{
   const [a,t]=digBank(1);
-  a.steer(1);advance(a,.65);a.toggleDig();advance(a,3.2);a.steer(0);
+  a.steer(1);advance(a,.65);a.toggleDig();a.setShovel(true);a.steer(1);advance(a,3.2);a.steer(0);
   assert.ok(t.x>628);
   assert.equal(a.material(622,293),TIMBER);
   assert.equal(a.material(622,310),0);
@@ -634,7 +663,7 @@ test('portal fire consumes timber and drops the supported soil into a dug tunnel
 });
 test('open trenches are not lined, and submerged tunnel supports do not burn',()=>{
   const [a]=digBank(1);
-  a.steer(1);advance(a,.65);a.toggleDig();advance(a,3);a.steer(0);
+  a.steer(1);advance(a,.65);a.toggleDig();a.setShovel(true);a.steer(1);advance(a,3);a.steer(0);
   assert.equal(a.material(614,293),TIMBER);
   assert.notEqual(a.material(582,293),TIMBER);
   a.water.at=(x,y)=>x>=598&&y>=289?.9:0;
@@ -646,7 +675,7 @@ test('open trenches are not lined, and submerged tunnel supports do not burn',()
 
 test('walk-through timber posts keep a severed hillside supported when infantry surface',()=>{
   const [a,t]=digBank(1);
-  a.steer(1);advance(a,.65);a.toggleDig();advance(a,3.4);
+  a.steer(1);advance(a,.65);a.toggleDig();a.setShovel(true);a.steer(1);advance(a,3.4);
   assert.ok(a.tunnelPosts.size>=2);
   for(const p of a.tunnelPosts.values()){
     assert.equal(a.ground[p.roof],TIMBER);
@@ -746,4 +775,44 @@ test('solid cover and water block flame bursts while exposed timber catches',()=
     else assert.equal(a.structureFires.size,0);
     assert.equal(v.burn??0,0);
   }
+});
+
+test('an infantry surface hop is short and repeatable after landing, not while diving',()=>{
+  const a=new Arena(42,{squads:true,water:false});
+  a.ground.fill(0);
+  for(let col=0;col<N;col++)for(let row=col>=105&&col<=195?105:80;row<M;row++)a.ground[row*N+col]=1;
+  a.water.pool(105,195,83);a.water.finish();
+  a.selectUnit(2);const u=a.activeUnit;u.x=594;u.y=343;
+  a.startDrive();advance(a,.4);assert.ok(u.swimming);
+  const y0=u.y,x0=u.x;
+  assert.ok(a.hop());assert.equal(a.hop(),false);
+  let top=y0;
+  for(let i=0;i<46;i++){a.step(dt);top=Math.min(top,u.y);}
+  assert.ok(y0-top>10&&y0-top<24);
+  assert.ok(Math.abs(u.x-x0)<1.5,'no horizontal lurch without steering');
+  advance(a,.85);assert.ok(u.swimming);assert.ok(a.hop());
+  advance(a,1);a.setSwimDown(true);advance(a,.7);
+  assert.ok(u.swimming&&u.submerged);assert.equal(a.hop(),false);
+});
+
+test('infantry can hop from a shallow puddle without needing to swim first',()=>{
+  const [a,u]=digBank(1,1,0);
+  a.water.count=1;
+  a.water.at=(x,y)=>Math.abs(x-u.x)<30&&y>313&&y<320?.70:0;
+  u.y=318;u.air=false;u.swimming=false;
+  assert.ok(a.hop());assert.ok(u.waterHop);assert.ok(u.vy<0);
+});
+
+test('hop is allowed with only the head above water, and stops as soon as it goes under',()=>{
+  const [a,u]=digBank(1,1,0);
+  u.y=300;u.air=false;u.swimming=true;a.water.count=1;
+  let surface=u.y-15;
+  a.water.at=(x,y)=>y>=surface?.75:0;
+  assert.equal(a.headUnderwater(u),false);
+  assert.ok(a.canHop(),'only the head is exposed, so hop is available');
+  surface=u.y-17;
+  assert.equal(a.headUnderwater(u),true);
+  assert.equal(a.canHop(),false,'a wet head blocks the hop even before the HUD refreshes');
+  surface=u.y-15;
+  assert.ok(a.hop(),'one step above the waterline restores hopping');
 });

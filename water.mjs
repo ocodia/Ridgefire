@@ -1,5 +1,5 @@
-import {Fluid,NX,NY,STEP} from './sloshbox/solver.mjs?v=16';
-import {burst} from './sloshbox/burst.mjs?v=16';
+import {Fluid,NX,NY,STEP} from './sloshbox/solver.mjs?v=39';
+import {burst} from './sloshbox/burst.mjs?v=39';
 
 export const WATER_WIDTH=NX,WATER_HEIGHT=NY;
 const SPACING=.65,PAD=.28;
@@ -117,10 +117,10 @@ export class Water extends Fluid {
     if(!sites.length)return 0;
     const old=this.count,total=old+sites.length;
     for(const key of ['pos','vel','backupPos','backupVel']){
-      const a=new Float32Array(total*2);a.set(this[key]);this[key]=a;
+      const a=new Float32Array(total*2);a.set(this[key].subarray(0,old*2));this[key]=a;
     }
     for(const key of ['tag','next','lastOpen']){
-      const oldArray=this[key],a=new oldArray.constructor(total);a.set(oldArray);this[key]=a;
+      const oldArray=this[key],a=new oldArray.constructor(total);a.set(oldArray.subarray(0,old));this[key]=a;
     }
     for(let i=0;i<sites.length;i++){
       const [x,y]=sites[i],k=old+i;
@@ -129,6 +129,22 @@ export class Water extends Fluid {
     }
     this.count=total;
     this.rebuild();this.wake();return sites.length;
+  }
+  evaporate(x,y,radius,limit){
+    const gx=x/this.scale,gy=(this.sceneH-y)/this.scale,r=radius/this.scale;
+    let removed=0;
+    for(let i=0;i<this.count&&removed<limit;){
+      const j=i*2,dx=this.pos[j]-gx,dy=this.pos[j+1]-gy;
+      // Local area, not a lake-wide drain or a screen-space effect.
+      if(dx*dx+dy*dy*2.4>r*r){i++;continue;}
+      const tail=--this.count,last=tail*2;
+      this.pos[j]=this.pos[last];this.pos[j+1]=this.pos[last+1];
+      this.vel[j]=this.vel[last];this.vel[j+1]=this.vel[last+1];
+      this.tag[i]=this.tag[tail];this.lastOpen[i]=this.lastOpen[tail];
+      removed++;
+    }
+    if(removed){this.rebuild();this.wake();}
+    return removed;
   }
   chipSplash(x,y,side){
     for(let i=0;i<3&&this.droplets.length<240;i++){
@@ -199,7 +215,7 @@ export class Water extends Fluid {
     this.clock=Math.max(0,this.clock-STEP);
     this.step();this.rebuild();
     let sum=0;
-    for(let i=0;i<this.vel.length;i++)sum+=this.vel[i]*this.vel[i];
+    for(let i=0;i<this.count*2;i++)sum+=this.vel[i]*this.vel[i];
     this.idle=sum/Math.max(1,this.count)<1.1?this.idle+STEP:0;
     if(this.idle>1)this.awake=false;
   }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bindMotionInputs} from '../motion-input.mjs';
+import {bindMotionInputs,gameKeyCommand,aimKeyStep} from '../motion-input.mjs';
 
 const event=(target,type,props={})=>target.dispatchEvent(Object.assign(new Event(type),props));
 class Button extends EventTarget{
@@ -49,4 +49,77 @@ test('slide outside, lost capture, and page interruption clear movement',()=>{
   m.hold(m.left,3);event(m.up,'click',{detail:0});
   event(m.win,'pagehide');
   assert.equal(m.horizontal.size+m.vertical.size+m.timers.size,0);
+});
+
+
+test('keyboard shortcuts cover squad selection, combat and both special action modes',()=>{
+  const key=(code,phase,mode,props)=>gameKeyCommand({code,...props},{phase,mode});
+  assert.equal(key('Digit9','aim'),'pickUnit');
+  assert.equal(key('Enter','aim'),'startTurn');
+  assert.equal(key('Enter','over'),'rematch');
+  assert.equal(key('KeyX','drive'),'endTurn');
+  assert.equal(key('Space','drive'),'confirmAction');
+  assert.equal(key('Space','drive','strike'),'confirmAction');
+  assert.equal(key('Space','drive','build'),'confirmAction');
+  assert.equal(key('ArrowRight','drive','strike'),'strikeTarget');
+  assert.equal(key('ArrowRight','drive','build'),null);
+  assert.equal(key('KeyJ','drive','build'),'adjustBuild');
+  for(const code of ['KeyI','KeyK'])assert.equal(key(code,'drive'),'shotAngle');
+  for(const code of ['KeyJ','KeyL'])assert.equal(key(code,'drive'),'shotPower');
+  assert.equal(key('KeyQ','drive','strike'),'cycleRound');
+  assert.equal(key('KeyC','aim'),'focusUnit');
+  assert.equal(key('BracketLeft','aim'),'pan');
+});
+test('keyboard shortcuts preserve browser commands and native form interaction',()=>{
+  assert.equal(gameKeyCommand({code:'KeyR',metaKey:true},{phase:'drive'}),null);
+  assert.equal(gameKeyCommand({code:'Digit1',ctrlKey:true},{phase:'aim'}),null);
+  assert.equal(gameKeyCommand({code:'ArrowRight'},{phase:'drive',mode:'strike',editing:true}),null);
+  assert.equal(gameKeyCommand({code:'Escape'},{phase:'drive',mode:'strike',editing:true}),'cancelMode');
+  assert.equal(gameKeyCommand({code:'Space'},{phase:'drive',nativeAction:true}),null);
+  assert.equal(gameKeyCommand({code:'Enter'},{phase:'aim',nativeAction:true}),null);
+});
+
+test('tank elevation uses W and S or up and down without stealing other units’ controls',()=>{
+  for(const code of ['KeyW','KeyS','ArrowUp','ArrowDown']){
+    const e={code};
+    assert.equal(gameKeyCommand(e,{phase:'drive',kind:'tank'}),'shotAngle');
+    assert.equal(gameKeyCommand(e,{phase:'drive',kind:'tank',mode:'build'}),null);
+    assert.equal(gameKeyCommand(e,{phase:'drive',kind:'tank',editing:true}),null);
+    assert.equal(gameKeyCommand(e,{phase:'drive',kind:'infantry'}),'shotAngle');
+    assert.equal(gameKeyCommand(e,{phase:'drive',kind:'helicopter'}),null);
+  }
+});
+
+test('Enter jumps during ground turns without overriding native controls or flight',()=>{
+  const key={code:'Enter'};
+  for(const kind of ['tank','infantry']){
+    assert.equal(gameKeyCommand(key,{phase:'aim',kind}),'startTurn');
+    assert.equal(gameKeyCommand(key,{phase:'drive',kind}),'hop');
+    assert.equal(gameKeyCommand(key,{phase:'drive',kind,nativeAction:true}),null);
+    assert.equal(gameKeyCommand(key,{phase:'drive',kind,editing:true}),null);
+  }
+  assert.equal(gameKeyCommand(key,{phase:'drive',kind:'helicopter'}),null);
+});
+test('infantry W/S aims except in modes with a different vertical action',()=>{
+  for(const code of ['KeyW','KeyS']){
+    assert.equal(gameKeyCommand({code},{phase:'drive',kind:'infantry'}),'shotAngle');
+    for(const mode of ['excavate','strike','build'])
+      assert.equal(gameKeyCommand({code},{phase:'drive',kind:'infantry',mode}),null);
+  }
+});
+
+test('arrows aim four times faster and leave ladder and dive controls alone',()=>{
+  assert.deepEqual(['ArrowUp','ArrowDown','KeyW','KeyS','KeyI','KeyK'].map(code=>aimKeyStep(code)),[4,-4,1,-1,1,-1]);
+  assert.equal(aimKeyStep('ArrowUp',true),8);
+  for(const code of ['ArrowUp','ArrowDown']){
+    assert.equal(gameKeyCommand({code},{phase:'drive',kind:'infantry',verticalReserved:true}),null);
+    for(const mode of ['strike','build','excavate'])
+      assert.equal(gameKeyCommand({code},{phase:'drive',kind:'infantry',mode}),null);
+  }
+});
+
+test('W is reserved for ladder ascent only when a ladder can be grabbed',()=>{
+  const w={code:'KeyW'};
+  assert.equal(gameKeyCommand(w,{phase:'drive',kind:'infantry',verticalReserved:true}),null);
+  assert.equal(gameKeyCommand(w,{phase:'drive',kind:'infantry',verticalReserved:false}),'shotAngle');
 });
