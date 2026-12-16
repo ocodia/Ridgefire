@@ -1,8 +1,8 @@
 
-import {W,H,clamp} from './physics.mjs?v=58';
-import {WATER_WIDTH,WATER_HEIGHT} from './water.mjs?v=58';
-import {vapourGrid} from './atmosphere.mjs?v=58';
-const {width:NX,height:NY}=vapourGrid, SIZE=NX*NY;
+import {W,H} from './physics.mjs?v=61';
+import {WATER_WIDTH,WATER_HEIGHT} from './water.mjs?v=61';
+import {vapourGrid} from './atmosphere.mjs?v=61';
+const {width:NX,height:NY,cell:CELL,top:TOP}=vapourGrid, SIZE=NX*NY;
 export class GpuScene {
   static async open(canvas,failed){
     if(!navigator.gpu||!isSecureContext)throw Error('WebGPU unavailable');
@@ -14,7 +14,7 @@ export class GpuScene {
   }
   constructor(canvas,device,failed){
     this.canvas=canvas;this.d=device;this.failed=failed;this.stopped=false;
-    this.params=new Float32Array(12);this.input=new Float32Array(SIZE*4);
+    this.params=new Float32Array(10);this.input=new Float32Array(SIZE*4);
     this.mask=new Uint32Array(SIZE);this.empty=new Float32Array(WATER_WIDTH*WATER_HEIGHT);
     this.rev=-1;this.wetRev=-1;this.pending=0;this.near=0;this.far=0;this.cloudWind=0;
     this.submissions=0;this.gpuMs=0;this.resources=[];
@@ -25,7 +25,7 @@ export class GpuScene {
     if(!this.context)throw Error('WebGPU canvas unavailable');
     this.format=navigator.gpu.getPreferredCanvasFormat();
     this.context.configure({device:d,format:this.format,alphaMode:'opaque'});
-    const response=await fetch('./gpu-scene.wgsl?v=58');
+    const response=await fetch('./gpu-scene.wgsl?v=61');
     if(!response.ok)throw Error('GPU shader unavailable');
     const module=d.createShaderModule({code:await response.text()});
     const info=await module.getCompilationInfo();
@@ -35,7 +35,7 @@ export class GpuScene {
     const buf=(size,usage=B.STORAGE|B.COPY_DST)=>{
       const b=d.createBuffer({size,usage});this.resources.push(b);return b;
     };
-    this.settings=buf(48,B.UNIFORM|B.COPY_DST);
+    this.settings=buf(this.params.byteLength,B.UNIFORM|B.COPY_DST);
     this.water=buf(this.empty.byteLength);
     this.rock=buf(this.mask.byteLength);
     this.impulse=buf(this.input.byteLength);
@@ -45,11 +45,12 @@ export class GpuScene {
     this.background=d.createTexture({size:[W,H],format:'rgba8unorm',
       usage:T.TEXTURE_BINDING|T.COPY_DST|T.RENDER_ATTACHMENT});
     this.resources.push(this.background);
-    const compute=entryPoint=>d.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
+    const constants={AW:NX,AH:NY,AIR_TOP:TOP,AIR_CELL:CELL};
+    const compute=entryPoint=>d.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint,constants}});
     const [advect,divergence,jacobi,project,painter]=await Promise.all([
       ...['advect','divergence','jacobi','project'].map(compute),
       d.createRenderPipelineAsync({layout:'auto',vertex:{module,entryPoint:'vertex'},
-        fragment:{module,entryPoint:'shade',targets:[{format:this.format}]}})]);
+        fragment:{module,entryPoint:'shade',constants,targets:[{format:this.format}]}})]);
     function bind(pipe,entries){
       return [pipe,d.createBindGroup({layout:pipe.getBindGroupLayout(0),
         entries:entries.map(([binding,b])=>({binding,resource:binding===10?b:{buffer:b}}))})];
@@ -67,7 +68,7 @@ export class GpuScene {
     });
   }
   reset(backdrop,seed,wind){
-    this.rev=-1;this.wetRev=-1;this.pending=0;this.input.fill(0);
+    this.rev=-1;this.wetRev=-1;this.pending=0;this.input.fill(0);this.view=null;
     this.seed=seed%65536;this.near=0;this.far=0;this.cloudWind=wind;
     this.d.queue.copyExternalImageToTexture({source:backdrop},{texture:this.background},[W,H]);
     const encoder=this.d.createCommandEncoder();
@@ -76,7 +77,7 @@ export class GpuScene {
   sync(arena){
     this.arena=arena;
     if(this.rev!==arena.terrainRev){
-      for(let y=0,k=0;y<NY;y++)for(let x=0;x<NX;x++,k++)this.mask[k]=arena.solid((x+.5)*6,(y+.5)*6)?1:0;
+      for(let y=0,k=0;y<NY;y++)for(let x=0;x<NX;x++,k++)this.mask[k]=arena.solid((x+.5)*CELL,TOP+(y+.5)*CELL)?1:0;
       this.d.queue.writeBuffer(this.rock,0,this.mask);this.rev=arena.terrainRev;
     }
     if(this.wetRev!==arena.water.rev){
@@ -85,7 +86,7 @@ export class GpuScene {
     this.params[8]=arena.water.particleVolume;
   }
   isSolid(x,y){
-    return !!this.mask[y*NX+x]||this.arena.water.at((x+.5)*6,(y+.5)*6)>.4;
+    return !!this.mask[y*NX+x]||this.arena.water.at((x+.5)*CELL,TOP+(y+.5)*CELL)>.4;
   }
   deposit(x,y,rho,heat,u,v,r=1.45){
     const rr=r*r;
@@ -108,15 +109,16 @@ export class GpuScene {
         }
     }
   }
-  draw(arena,camera,parallax,time,dt,reduce){
-    if(this.stopped)return false;
-    if(this.busy)return true;
+  draw(arena,view,time,dt,reduce){
+    if(this.stopped)return null;
+    // Canvas 2D uses the last submitted camera when the GPU skips a frame.
+    if(this.busy&&this.view?.width===view.width&&this.view?.height===view.height)return this.view;
     this.sync(arena);
     this.cloudWind+=(arena.wind-this.cloudWind)*(1-Math.exp(-dt/4));
     if(!reduce){this.near+=this.cloudWind*dt*3.1;this.far+=this.cloudWind*dt*1.6;}
-    this.params.set([camera,parallax,reduce?0:time,this.wind??arena.wind,
+    this.params.set([view.x,view.y,view.scale,reduce?0:time,
       this.seed,this.near,this.far,reduce?0:1]);
-    this.params[9]=this.canvas.width;this.params[10]=this.canvas.height;
+    this.params[9]=this.wind??arena.wind;
     const d=this.d,q=d.queue;
     q.writeBuffer(this.settings,0,this.params);
     const cmd=d.createCommandEncoder();
@@ -137,12 +139,14 @@ export class GpuScene {
     pass.setPipeline(this.render[0]);pass.setBindGroup(0,this.render[1]);pass.draw(3);pass.end();
     const start=performance.now();
     q.submit([cmd.finish()]);
-    this.busy=true;this.submissions++;
+    this.busy=true;this.view=view;
+    const submission=++this.submissions;
+    const finish=()=>{if(submission===this.submissions)this.busy=false;};
     q.onSubmittedWorkDone().then(()=>{
       const ms=performance.now()-start;
-      this.gpuMs+=.15*(ms-this.gpuMs);this.busy=false;
-    },()=>{this.busy=false;});
-    return true;
+      this.gpuMs+=.15*(ms-this.gpuMs);finish();
+    },finish);
+    return view;
   }
   dispose(){
     this.stopped=true;this.context?.unconfigure();

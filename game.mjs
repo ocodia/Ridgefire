@@ -1,10 +1,11 @@
-import {bindMotionInputs,gameKeyCommand,aimKeyStep} from './motion-input.mjs?v=58';
-import {GpuScene} from './gpu-scene.mjs?v=58';
-import {Rain} from './rain.mjs?v=58';
-import {Atmosphere} from './atmosphere.mjs?v=58';
-import {Sky} from './sky.mjs?v=58';
-import {WATER_WIDTH,WATER_HEIGHT} from './water.mjs?v=58';
-import {Arena,ROCK,CLAY,SAND,GRAVEL,TOPSOIL,TURF,SILT,natural,infantryLimp,W,H,C,N,M,G,DRIVE_SECONDS,normaliseTurnSeconds,HELI_FUEL,HELI_HP,TANKS_PER_TEAM,tankTrackPose,types,strikeColumns,seeded,clamp} from './physics.mjs?v=58';
+import {bindMotionInputs,gameKeyCommand,aimKeyStep} from './motion-input.mjs?v=61';
+import {BattlefieldCamera,MAX_ZOOM,worldPoint} from './camera.mjs?v=61';
+import {GpuScene} from './gpu-scene.mjs?v=61';
+import {Rain} from './rain.mjs?v=61';
+import {Atmosphere,vapourGrid} from './atmosphere.mjs?v=61';
+import {Sky} from './sky.mjs?v=61';
+import {WATER_WIDTH,WATER_HEIGHT} from './water.mjs?v=61';
+import {Arena,ROCK,CLAY,SAND,GRAVEL,TOPSOIL,TURF,SILT,natural,infantryLimp,W,H,C,N,M,G,DRIVE_SECONDS,normaliseTurnSeconds,HELI_FUEL,HELI_HP,WAKE_LIFETIME,TANKS_PER_TEAM,tankTrackPose,types,strikeColumns,seeded,clamp} from './physics.mjs?v=61';
 const $=id=>document.getElementById(id);
 const canvas=$('field'),ctx=canvas.getContext('2d',{alpha:true});
 const gpuCanvas=$('gpuScene'),query=new URLSearchParams(location.search);
@@ -22,64 +23,137 @@ rainMode.addEventListener('change',updateRainControls);
 rainSeverity.addEventListener('input',updateRainControls);
 try{const saved=localStorage.getItem(TURN_LENGTH_KEY);if(saved!==null)turnSeconds=normaliseTurnSeconds(Number(saved));}catch{}
 turnLength.value=turnSeconds;
-const viewW=canvas.width,maxPan=W-viewW,pan=$('pan'),focusUnit=$('focusUnit');
-pan.max=maxPan;
-let cameraX=0,autoCamera=true,drag=null;
+const camera=new BattlefieldCamera(),pan=$('pan'),focusUnit=$('focusUnit'),fitMap=$('fitMap');
+const zoomIn=$('zoomIn'),zoomOut=$('zoomOut'),zoomValue=$('zoomValue');
+const pointers=new Map();
+let view,paintedView,preferredZoom=1,autoCamera=true,drag=null,airSupportShot=false;
 let inspection=null;
 canvas.addEventListener('pointerleave',()=>{
   if(inspection?.mouse)inspection=null;
 });
-const centreOn=x=>clamp(x-viewW/2,0,maxPan);
-function setCamera(x){
-  cameraX=clamp(x,0,maxPan);
-  const px=Math.round(cameraX);
+function syncCameraControls(shown){
+  const max=Math.round(shown.maxX),px=clamp(Math.round(shown.x),0,max);
+  if(Number(pan.max)!==max)pan.max=max;
   if(Number(pan.value)!==px)pan.value=px;
+  if(pan.disabled!==!max)pan.disabled=!max;
+  const canZoomIn=preferredZoom<MAX_ZOOM,canZoomOut=preferredZoom>camera.minZoom;
+  if(zoomIn.disabled===canZoomIn)zoomIn.disabled=!canZoomIn;
+  if(zoomOut.disabled===canZoomOut)zoomOut.disabled=!canZoomOut;
+  const percent=Math.round(shown.zoom*100)+'%';
+  if(zoomValue.value!==percent)zoomValue.value=percent;
 }
-function followCamera(){
-  autoCamera=true;
-  focusUnit.setAttribute('aria-pressed','true');
+function followCamera(enabled=true){
+  autoCamera=enabled;
+  focusUnit.setAttribute('aria-pressed',String(enabled));
 }
-function manualCamera(){
-  autoCamera=false;
-  focusUnit.setAttribute('aria-pressed','false');
+function sizeCamera(){
+  const width=Math.max(1,canvas.clientWidth),height=Math.max(1,canvas.clientHeight);
+  if(width===camera.width&&height===camera.height)return;
+  const atMinimum=preferredZoom===camera.minZoom;
+  const centre=view?worldPoint(view,{x:view.width/2,y:view.height/2}):{x:W/2,y:H/2};
+  camera.resize(width,height);
+  preferredZoom=atMinimum?camera.minZoom:Math.max(preferredZoom,camera.minZoom);
+  canvas.width=gpuCanvas.width=width;
+  canvas.height=gpuCanvas.height=height;
+  ctx.imageSmoothingEnabled=false;
+  view=paintedView=camera.at(centre,{x:width/2,y:height/2},preferredZoom);
+  inspection=null;clearCameraGesture();
 }
-function cameraStep(dt){
-  if(!autoCamera||arena.strikeMode)return;
-  const current=arena.activeUnit;
-  const action=arena.phase==='shot'?(arena.shots[0]??arena.bullets[0]??arena.flashes.at(-1)):null;
-  if(arena.phase==='shot'&&!action)return;
-  const target=centreOn(action?.x??current.x);
-  setCamera(reduced.matches?target:cameraX+(target-cameraX)*(1-Math.exp(-dt*10)));
+function cameraStep(dt,immediate=false){
+  if(!autoCamera||arena.strikeMode&&!immediate)return;
+  const blend=immediate||reduced.matches?1:1-Math.exp(-dt*10);
+  if(arena.phase==='shot'){
+    let actions=arena.shots.length?arena.shots:arena.bullets;
+    if(!actions.length){
+      const impact=arena.flashes.at(-1)??(airSupportShot?arena.airImpacts.at(-1):null);
+      if(impact)actions=[impact];
+    }
+    if(actions.length){
+      view=camera.track(view,actions,preferredZoom,blend);
+      return;
+    }
+    if(!immediate)return;
+  }
+  const unit=arena.activeUnit,target=camera.ground(unit.x,unit.y,preferredZoom);
+  const x=view.x+(view.w-target.w)/2,y=view.y+(view.h-target.h)/2;
+  view=camera.frame(x+(target.x-x)*blend,y+(target.y-y)*blend,preferredZoom);
 }
-pan.addEventListener('input',()=>{manualCamera();setCamera(Number(pan.value));});
-focusUnit.addEventListener('click',()=>{followCamera();setCamera(centreOn(arena.activeUnit.x));});
+function zoomBy(factor,anchor){
+  const current=anchor&&autoCamera?paintedView:view;
+  const zoom=clamp((anchor?current.zoom:preferredZoom)*factor,camera.minZoom,MAX_ZOOM);
+  if(zoom===(anchor?current.zoom:preferredZoom))return;
+  preferredZoom=zoom;
+  if(anchor)followCamera(false);
+  const screen=anchor??{x:current.width/2,y:current.height/2};
+  view=camera.at(worldPoint(current,screen),screen,zoom);
+  if(autoCamera&&!arena.strikeMode)cameraStep(0,true);
+}
+pan.addEventListener('input',()=>{
+  followCamera(false);preferredZoom=paintedView.zoom;
+  view=camera.frame(Number(pan.value),paintedView.y,preferredZoom);
+});
+zoomIn.addEventListener('click',()=>zoomBy(1.25));
+zoomOut.addEventListener('click',()=>zoomBy(1/1.25));
+fitMap.addEventListener('click',()=>{
+  followCamera(false);preferredZoom=camera.minZoom;
+  view=camera.frame(0,H,preferredZoom);
+});
+focusUnit.addEventListener('click',()=>{followCamera();cameraStep(0,true);});
+canvas.addEventListener('wheel',e=>{
+  if(settings.open||!e.deltaY)return;
+  e.preventDefault();
+  const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?canvas.clientHeight:1);
+  zoomBy(Math.exp(-clamp(delta,-160,160)*.003),screenPoint(e));
+},{passive:false});
+
+function screenPoint(e){
+  const rect=canvas.getBoundingClientRect();
+  return {x:(e.clientX-rect.left)*canvas.width/rect.width,y:(e.clientY-rect.top)*canvas.height/rect.height};
+}
+function gesture(){
+  const [a,b]=pointers.values();
+  return b?{x:(a.x+b.x)/2,y:(a.y+b.y)/2,distance:Math.max(1,Math.hypot(b.x-a.x,b.y-a.y))}:a;
+}
+function clearCameraGesture(){
+  const captured=[...pointers.keys()];
+  pointers.clear();drag=null;canvas.classList.remove('dragging');
+  for(const id of captured)if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
+}
+function startDrag(moved,shown=paintedView){
+  const start=gesture();
+  drag={start,point:worldPoint(shown,start),zoom:shown.zoom,moved,arena,phase:arena.phase};
+}
 canvas.addEventListener('pointerdown',e=>{
-  if(e.button!==0||drag||settings.open)return;
-  drag={id:e.pointerId,start:e.clientX,startY:e.clientY,x:cameraX,moved:false,arena,phase:arena.phase};
+  if(e.button!==0||settings.open||pointers.size>=2||
+    pointers.size&&(e.pointerType!=='touch'||gesture().type!=='touch'))return;
+  pointers.set(e.pointerId,{...screenPoint(e),type:e.pointerType});
   canvas.setPointerCapture(e.pointerId);
+  startDrag(pointers.size===2);
+  if(pointers.size===2){followCamera(false);inspection=null;canvas.classList.add('dragging');}
 });
 canvas.addEventListener('pointermove',e=>{
-  if(!drag&&e.pointerType==='mouse'){
-    const point=fieldPoint(e);
-    inspection=point?{mouse:true,x:point.x-Math.round(cameraX),y:point.y}:null;
+  const point=screenPoint(e);
+  if(!pointers.has(e.pointerId)){
+    if(!drag&&e.pointerType==='mouse')inspection={mouse:true,...point};
+    return;
   }
-  if(drag?.id!==e.pointerId)return;
+  pointers.set(e.pointerId,{...point,type:e.pointerType});
+  const current=gesture();
+  if(!drag.moved&&Math.hypot(current.x-drag.start.x,current.y-drag.start.y)<6)return;
+  drag.moved=true;
   inspection=null;
-  const dx=e.clientX-drag.start;
-  if(Math.hypot(dx,e.clientY-drag.startY)>=6)drag.moved=true;
-  if(!canvas.classList.contains('dragging')&&Math.abs(dx)<6)return;
-  const rect=canvas.getBoundingClientRect(),scale=Math.min(rect.width/viewW,rect.height/H);
-  if(!scale)return;
-  manualCamera();canvas.classList.add('dragging');
-  setCamera(drag.x-dx/scale);
+  followCamera(false);canvas.classList.add('dragging');
+  const zoom=drag.start.distance?drag.zoom*current.distance/drag.start.distance:drag.zoom;
+  view=camera.at(drag.point,current,zoom);preferredZoom=view.zoom;
 });
 for(const type of ['pointerup','pointercancel','lostpointercapture'])
   canvas.addEventListener(type,e=>{
-    if(drag?.id!==e.pointerId)return;
-    if(type==='pointerup'&&!drag.moved&&Math.hypot(e.clientX-drag.start,e.clientY-drag.startY)<6
+    if(!pointers.has(e.pointerId))return;
+    const screen=screenPoint(e);
+    if(type==='pointerup'&&!drag.moved&&Math.hypot(screen.x-drag.start.x,screen.y-drag.start.y)<6
       &&arena===drag.arena&&arena.phase===drag.phase&&!settings.open){
-      const point=fieldPoint(e);
-      if(point){
+      const point=worldPoint(paintedView,screen);
+      if(screen.x>=0&&screen.x<canvas.width&&screen.y>=0&&screen.y<canvas.height&&point.x>=0&&point.x<W){
         if(arena.strikeMode)setStrikeTarget(point.x);
         else if(arena.buildMode&&arena.buildShape==='shelter'){
           $('shelterOffset').value=4*Math.round((point.x-arena.activeUnit.x)/4);updateBuildInputs();
@@ -90,16 +164,13 @@ for(const type of ['pointerup','pointercancel','lostpointercapture'])
         }
       }
     }
-    drag=null;canvas.classList.remove('dragging');
+    pointers.delete(e.pointerId);
+    if(pointers.size)startDrag(true,view);
+    else clearCameraGesture();
   });
-// The canvas is letterboxed and paints with a rounded camera offset.
-function fieldPoint(e){
-  const rect=canvas.getBoundingClientRect(),scale=Math.min(rect.width/viewW,rect.height/H);
-  if(!scale)return null;
-  const x=(e.clientX-rect.left-(rect.width-viewW*scale)/2)/scale;
-  const y=(e.clientY-rect.top-(rect.height-H*scale)/2)/scale;
-  return x>=0&&x<=viewW&&y>=0&&y<=H?{x:x+Math.round(cameraX),y,scale}:null;
-}
+window.addEventListener('blur',clearCameraGesture);
+const cameraResize=new ResizeObserver(sizeCamera);
+cameraResize.observe(canvas);
 function chooseUnit(id){
   if(arena.selectUnit(id)){followCamera();hud();}
 }
@@ -132,7 +203,7 @@ const liquid=document.createElement('canvas');
 liquid.width=2*WATER_WIDTH;liquid.height=2*WATER_HEIGHT;
 const wet=liquid.getContext('2d'),pixels=wet.createImageData(liquid.width,liquid.height);
 let wetRev=-1,wetLeft=-1,wetRight=-1;
-function paintWater(a,camera){
+function paintWater(a,camera,viewW){
   const w=a.water;
   if(!w.count)return;
   const start=performance.now(),width=liquid.width,height=liquid.height;
@@ -274,6 +345,7 @@ const unitName=t=>t.kind==='helicopter'?'Helicopter':t.kind==='tank'?'Tank '+(t.
 const colours=['#65f1da','#ff91ae'];
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 let arena, rev, prevPhase, prevPlayer, prevUnit, prevDrowned, wins=[0,0],seed=0, starter=0, atmosphere,highSky,rain,sound=false,audio;
+let skyStars;
 function drawBackdrop(){
   const r=seeded(seed^0x995ed),g=sky.createLinearGradient(0,0,0,H);
   g.addColorStop(0,'#0d1728');g.addColorStop(.49,'#172e42');g.addColorStop(1,'#284d54');
@@ -292,9 +364,17 @@ function drawBackdrop(){
   sky.strokeStyle='#c9fff209';sky.lineWidth=1;
   for(let x=0;x<W;x+=48){sky.beginPath();sky.moveTo(x,0);sky.lineTo(x,H);sky.stroke();}
   for(let y=16;y<H;y+=48){sky.beginPath();sky.moveTo(0,y);sky.lineTo(W,y);sky.stroke();}
+  const tile=document.createElement('canvas');tile.width=tile.height=384;
+  const stars=tile.getContext('2d');
+  stars.fillStyle='#c2dbe9';
+  for(let i=0;i<24;i++){
+    stars.globalAlpha=.16+r()*.50;
+    stars.fillRect(Math.floor(r()*384),Math.floor(r()*384),i%9?1:2,i%9?1:2);
+  }
+  skyStars=ctx.createPattern(tile,'repeat');
 }
 const hollows=[];
-function paintHollows(a,camera){
+function paintHollows(a,camera,viewW){
   for(const {x,top,bottom} of hollows){
     if(x<camera-C||x>camera+viewW)continue;
     const ridge=Math.round(10+5*Math.sin(x/13)+3*Math.sin(x/5));
@@ -432,7 +512,7 @@ function tank(t,active){
   ctx.restore();
   if(t.hp){ctx.fillStyle=colour;ctx.font='bold 17px monospace';ctx.textAlign='center';ctx.fillText((active?'▼ ':'')+unitLabel(t)+(t.submerged?(arena.player===t.i&&(arena.phase==='drive'||arena.phase==='rollout')?' · AIR!':' · UNDER') : ''),t.x,bodyY-36);}
 }
-function paintTankSparks(a,camera){
+function paintTankSparks(a,camera,viewW){
   if(reduced.matches)return;
   ctx.save();
   ctx.lineWidth=1.4;
@@ -538,7 +618,7 @@ function paintFlame(x,y,heat,time,phase=0){
   ctx.globalAlpha=1;
 }
 let aimCache=null;
-function paintAimGuide(a,t,camera){
+function paintAimGuide(a,t,shown){
   const waterTick=Math.floor((a.floatTime??0)*8);
   const key=[a.terrainRev,t.id,t.shell,t.angle,t.power,t.facing,t.x,t.y,
     t.kind==='helicopter'?t.vx:0,t.kind==='helicopter'?t.vy:0,a.firingWind,waterTick].join('/');
@@ -599,10 +679,15 @@ function paintAimGuide(a,t,camera){
     ctx.lineTo(x-side*4,row-3);ctx.moveTo(x,row);ctx.lineTo(x-side*4,row+3);ctx.stroke();
     ctx.fillStyle='#ffd99a';ctx.fillRect(tail-1,row-1,2,2);
   }
-  if(target&&(target.x<camera+12||target.x>camera+viewW-12)){
-    const right=target.x>camera+viewW/2,x=camera+(right?viewW-18:18),y=clamp(target.y-10,42,H-16),d=right?1:-1;
+  const {x:left,y:top,w,h,scale}=shown,pad=18/scale;
+  const right=left+w,bottom=top+h;
+  if(target&&(target.x<left||target.x>right||target.y<top||target.y>bottom)){
+    const x=clamp(target.x,left+pad,right-pad),y=clamp(target.y,top+pad,bottom-pad);
+    const size=6/scale;
+    ctx.translate(x,y);ctx.rotate(Math.atan2(target.y-y,target.x-x));
     ctx.strokeStyle=rgb;ctx.globalAlpha=.85;
-    ctx.beginPath();ctx.moveTo(x-d*6,y-5);ctx.lineTo(x,y);ctx.lineTo(x-d*6,y+5);ctx.stroke();
+    ctx.lineWidth=1.5/scale;
+    ctx.beginPath();ctx.moveTo(-size,-size*.8);ctx.lineTo(0,0);ctx.lineTo(-size,size*.8);ctx.stroke();
   }
   ctx.restore();
 }
@@ -623,12 +708,13 @@ function paintStrikePreview(a){
 const groundNames={1:'Soil',[ROCK]:'Fractured rock',[CLAY]:'Clay',[SAND]:'Sand',
   [GRAVEL]:'Gravel',[SILT]:'Silt',[TOPSOIL]:'Topsoil',[TURF]:'Turf'};
 const groundInfo=$('groundInfo');
-function inspectGround(a,t,camera,now){
+function inspectGround(a,t,shown,now){
   let i=-1;
   if(inspection?.until<now)inspection=null;
   if(inspection&&!a.shovelHeld&&!a.buildMode&&!a.strikeMode){
-    const x=inspection.x+(inspection.mouse?camera:0),y=inspection.y;
-    if(x>=camera&&x<camera+viewW&&y<H)i=Math.floor(y/C)*N+Math.floor(x/C);
+    const {x,y}=inspection.mouse?worldPoint(shown,inspection):inspection;
+    if(x>=0&&x<W&&y>=0&&y<H&&x>=shown.x&&x<shown.x+shown.w&&y>=shown.y&&y<shown.y+shown.h)
+      i=Math.floor(y/C)*N+Math.floor(x/C);
   }
   if(!natural(a.ground[i])&&a.phase==='drive'&&a.digMode&&t.kind==='infantry'){
     const dir=a.driveDir||t.facing;
@@ -656,26 +742,55 @@ function inspectGround(a,t,camera,now){
   ctx.strokeStyle='#fff4bf';ctx.lineWidth=1;
   ctx.strokeRect(i%N*C-1.5,Math.floor(i/N)*C-1.5,C+3,C+3);
 }
+function paintSky(shown){
+  const {x,y,w,scale}=shown,parallax=x*.72;
+  ctx.save();ctx.setTransform(scale,0,0,scale,-parallax*scale,-y*scale);
+  if(y<0){
+    const gradient=ctx.createLinearGradient(0,-900,0,0);
+    gradient.addColorStop(0,'#081020');gradient.addColorStop(1,'#0d1728');
+    ctx.fillStyle=gradient;ctx.fillRect(parallax,y,w,-y);
+    ctx.fillStyle=skyStars;ctx.fillRect(parallax,y,w,-y);
+  }
+  ctx.drawImage(backdrop,0,0);
+  if(parallax<0)ctx.drawImage(backdrop,0,0,1,H,parallax,0,-parallax,H);
+  if(parallax+w>W)ctx.drawImage(backdrop,W-1,0,1,H,W,0,parallax+w-W,H);
+  highSky.paint(ctx);
+  ctx.restore();
+}
+const smokePuff=document.createElement('canvas');
+smokePuff.width=smokePuff.height=16;
+const puff=smokePuff.getContext('2d'),smokeTint=puff.createRadialGradient(7,8,1,8,8,8);
+smokeTint.addColorStop(0,'#b0c2d7d9');
+smokeTint.addColorStop(.53,'#95adc48c');
+smokeTint.addColorStop(1,'#8095b000');
+puff.fillStyle=smokeTint;puff.fillRect(0,0,16,16);
+function paintShellSmoke(wake,{x,y,w,h}){
+  ctx.save();
+  for(const p of wake){
+    const life=p.life/WAKE_LIFETIME,radius=8+(1-life)*9;
+    if(p.x+radius<x||p.x-radius>x+w||p.y+radius<y||p.y-radius>y+h)continue;
+    ctx.globalAlpha=.65*life**1.4;
+    ctx.drawImage(smokePuff,p.x-radius,p.y-radius,2*radius,2*radius);
+  }
+  ctx.restore();
+}
 function paint(now,dt){
   if(rev!==arena.terrainRev){drawTerrain();rev=arena.terrainRev;}
-  const camera=Math.round(cameraX),parallax=Math.round(camera*.72);
-  let accelerated=false;
+  let gpuView=null;
   if(gpu){
-    try{accelerated=gpu.draw(arena,camera,parallax,highSky.time,dt,reduced.matches);}
+    try{gpuView=gpu.draw(arena,view,highSky.time,dt,reduced.matches);}
     catch(e){gpuFallback(gpu,e.message);}
   }
-  if(accelerated)ctx.clearRect(0,0,viewW,H);
-  else{
-    ctx.save();ctx.translate(-parallax,0);
-    ctx.drawImage(backdrop,0,0);
-    highSky.paint(ctx);
-    ctx.restore();
-  }
-  ctx.save();ctx.translate(-camera,0);
+  const shown=paintedView=gpuView??view;
+  const {x:camera,y:top,w:viewW,scale}=shown;
+  syncCameraControls(shown);
+  if(gpuView)ctx.clearRect(0,0,canvas.width,canvas.height);
+  else paintSky(shown);
+  ctx.save();ctx.setTransform(scale,0,0,scale,-camera*scale,-top*scale);
   const a=arena, t=a.activeUnit,time=now/1000;
-  paintHollows(a,camera);
+  paintHollows(a,camera,viewW);
 
-  if(!accelerated)paintWater(a,camera);
+  if(!gpuView&&top+shown.h>0)paintWater(a,camera,viewW);
   ctx.drawImage(terrain,0,0);
   // Moisture changes independently of geometry, including while water sleeps.
   ctx.save();
@@ -704,14 +819,17 @@ function paint(now,dt){
   ctx.restore();
   for(const b of arena.chunks)for(const [x,y,mat] of b.cells){ctx.fillStyle=materialColours[mat]??'#447583';ctx.fillRect(x,y+b.dy,C,C);}
   if(a.phase==='drive'&&!a.strikeMode&&!a.buildMode&&(t.kind!=='infantry'||a.infantryMode()==='fire')&&t.hp&&!t.digging&&!a.infantryStunned(t)&&t.shell!=='dynamite'&&!(t.kind==='helicopter'&&t.landed))
-    paintAimGuide(a,t,camera);
+    paintAimGuide(a,t,shown);
   paintTrees(a,camera,viewW);
   paintLeaves(a,camera,viewW);
   for(const pad of a.helipads)if(a.padReady(pad)){
     ctx.fillStyle=colours[pad.team];ctx.textAlign='center';ctx.font='10px monospace';
     ctx.fillText('HELIPAD',pad.x,pad.y+14);
   }
-  if(!accelerated&&!reduced.matches)atmosphere.paint(ctx);
+  if(!reduced.matches){
+    if(!gpuView&&top+shown.h>vapourGrid.top)atmosphere.paint(ctx);
+    if(a.wake.length)paintShellSmoke(a.wake,shown);
+  }
   paintSpray(a);
   for(const f of a.fireEffects())if(f.x>=camera-12&&f.x<=camera+viewW+12)paintFlame(f.x,f.y+(f.timber?9:0),f.fuel,time,f.x+f.y);
   if(a.strikeMode&&a.phase==='drive')paintStrikePreview(a);
@@ -761,7 +879,7 @@ function paint(now,dt){
   const paintUnit=p=>p.kind==='tank'?tank:p.kind==='helicopter'?helicopter:infantry;
   for(const p of a.tanks)if(p!==t)paintUnit(p)(p,false,time);
   paintUnit(t)(t,a.phase==='aim'||a.phase==='drive',time);
-  paintTankSparks(a,camera);
+  paintTankSparks(a,camera,viewW);
   if(a.phase==='aim')readyBeacon(t,now);
   for(const u of a.tanks)if(u.hp&&u.burn>.08)paintFlame(u.x+4,u.y-2,u.burn*.82,time,u.id*2.5);
   for(const p of a.wreck){
@@ -791,7 +909,7 @@ function paint(now,dt){
     ctx.globalAlpha=Math.min(1,p.life*2.2)*(p.wet?.56:1);
     ctx.fillStyle=p.colour;ctx.fillRect(-p.w/2,-p.h/2,p.w,p.h);ctx.restore();
   }
-  rain.paint(ctx,reduced.matches);
+  rain.paint(ctx,shown,reduced.matches);
   for(const f of a.flames){
     if(f.age<f.delay||!f.length)continue;
     const p=(f.age-f.delay)/.27;
@@ -821,7 +939,7 @@ function paint(now,dt){
     ctx.fillText(label,x,y-10);ctx.restore();
   }
   for(const s of a.shots){
-    const size=s.type==='grenade'||s.type==='heliBomb'?3:4;
+    const size=Math.max(2/scale,s.type==='grenade'||s.type==='heliBomb'?3:4);
     ctx.fillStyle=s.type==='grenade'?'#a2dd9d':s.type==='bunker'?'#e0d8ff':s.type==='airburst'?'#ffe4b1':s.type==='fireDrop'?'#ff7256':'#ffb470';ctx.fillRect(s.x-size,s.y-size,size*2,size*2);
     ctx.fillStyle='#fff4d1';ctx.fillRect(s.x-1,s.y-1,2,2);
   }
@@ -839,7 +957,7 @@ function paint(now,dt){
     if(!reduced.matches&&progress<.45){ctx.fillStyle='rgba(255,186,96,'+(.32*(1-progress/.45))+')';ctx.fill();}
     ctx.strokeStyle='rgba(255,220,151,'+(1-progress)+')';ctx.lineWidth=2;ctx.stroke();
   }
-  inspectGround(a,t,camera,now);
+  inspectGround(a,t,shown,now);
   ctx.restore();
 }
 function beep(freq,duration,vol,style='triangle',end=freq/2,delay=0){
@@ -1016,6 +1134,7 @@ function hud(){
   const hint=$('unitKeys');if(hint.textContent!==tips)hint.textContent=tips;
   hint.hidden=!tips;
   const newPhase=arena.phase!==prevPhase||arena.player!==prevPlayer;
+  if(newPhase)airSupportShot=arena.phase==='shot'&&arena.shots.some(shot=>shot.owner<0);
   const w=Math.round(arena.wind);
   const windLabel=w?'WIND '+(w<0?'←':'→')+' '+Math.abs(w):'WIND · CALM';
   const detail=w?'Wind '+Math.abs(w)+' of 7, blowing '+(w<0?'left':'right'):'Wind calm';
@@ -1057,7 +1176,10 @@ function hud(){
   }
 }
 function reset(next=crypto.getRandomValues(new Uint32Array(1))[0]){
-  inspection=null;planCache=aimCache=null;seed=next>>>0;arena=new Arena(seed,{squads:true,starter,turnSeconds});followCamera();setCamera(centreOn(arena.activeUnit.x));roster();rev=-1;wetRev=-1;prevPhase='';prevPlayer=-1;atmosphere=new Atmosphere(seed,arena.wind,gpu);highSky=gpu?{time:0}:new Sky(seed,arena.wind);rain=new Rain(seed);updateRainControls();drawBackdrop();
+  inspection=null;clearCameraGesture();planCache=aimCache=null;
+  seed=next>>>0;arena=new Arena(seed,{squads:true,starter,turnSeconds});
+  preferredZoom=1;followCamera();cameraStep(0,true);
+  roster();rev=-1;wetRev=-1;prevPhase='';prevPlayer=-1;atmosphere=new Atmosphere(seed,arena.wind,gpu);highSky=gpu?{time:0}:new Sky(seed,arena.wind);rain=new Rain(seed);updateRainControls();drawBackdrop();
   if(gpu)try{gpu.reset(backdrop,seed,arena.wind);}catch(e){gpuFallback(gpu,e.message);}
   hud();
 }
@@ -1126,12 +1248,15 @@ function setStrikeTarget(x){
 }
 function toggleStrike(){
   if(!arena.toggleStrike())return;
-  if(arena.strikeMode){clearSteering();setStrikeTarget(cameraX+viewW/2);}
+  if(arena.strikeMode){clearSteering();setStrikeTarget(view.x+view.w/2);}
   else followCamera();
   hud();
 }
 $('strikeTarget').max=W;
-$('strikeTarget').addEventListener('input',e=>{const x=Number(e.target.value);setStrikeTarget(x);manualCamera();setCamera(centreOn(x));});
+$('strikeTarget').addEventListener('input',e=>{
+  const x=Number(e.target.value);setStrikeTarget(x);followCamera(false);
+  view=camera.ground(x,arena.surface(x),preferredZoom);
+});
 $('strikeMode').addEventListener('click',toggleStrike);
 $('callStrike').addEventListener('click',()=>{
   if(arena.callStrike($('strikeType').value,Number($('strikeTarget').value))){
@@ -1326,7 +1451,13 @@ document.addEventListener('keydown',e=>{
     switch(command){
       case 'showKeys':showKeys();break;
       case 'focusUnit':go('focusUnit');break;
-      case 'pan':manualCamera();setCamera(cameraX+(e.code==='BracketLeft'?-1:1)*viewW*.22*large);break;
+      case 'pan':
+        followCamera(false);preferredZoom=view.zoom;
+        view=camera.frame(view.x+(e.code==='BracketLeft'?-1:1)*view.w*.22*large,view.y,preferredZoom);
+        break;
+      case 'zoomIn':zoomBy(1.25);break;
+      case 'zoomOut':zoomBy(1/1.25);break;
+      case 'fitMap':go('fitMap');break;
       case 'pickUnit':{
         const unit=arena.team(arena.player)[Number(e.code.at(-1))-1];
         if(unit)chooseUnit(unit.id);
@@ -1395,6 +1526,7 @@ async function startGpu(){
   }
 }
 const replay=query.get('seed');
+sizeCamera();
 reset(replay!==null&&/^\d{1,10}$/.test(replay)?Number(replay):Math.floor(Math.random()*0xffffffff));
 void startGpu();
 let then=performance.now(),acc=0,airClock=0,rainClock=0;
@@ -1405,13 +1537,14 @@ function loop(now){
   while(acc>=1/120){
     if(++rainClock%2===0&&arena.phase!=='over')rain.step(arena,1/60);
     const start=performance.now();
-    const original=new Set(arena.flashes),serial=arena.shotSerial;arena.step(1/120,rainAt);
+    const original=new Set(arena.flashes),serial=arena.shotSerial;
+    arena.step(1/120,rainAt);
     perf.sim+=performance.now()-start;
     if(sound&&arena.phase!=='over'){
       for(const engine of arena.enginePulses){
-        const distance=Math.abs(engine.x-cameraX-viewW/2);
-        if(distance>viewW/2)continue;
-        const level=((engine.moving?.013:.006)+engine.damage*.02)*(1-.65*distance/(viewW/2));
+        const distance=Math.abs(engine.x-view.x-view.w/2);
+        if(distance>view.w/2)continue;
+        const level=((engine.moving?.013:.006)+engine.damage*.02)*(1-.65*distance/(view.w/2));
         beep(54+engine.damage*13,.105,level,'sawtooth',34);
         if(engine.damage>.55)beep(72,.035,level*.58,'triangle',37,.048);
       }

@@ -73,6 +73,9 @@ export function gameKeyCommand(e,{phase,kind,mode='',editing=false,nativeAction=
   if(editing)return null;
   if(e.key==='?')return 'showKeys';
   if(e.code==='KeyC')return 'focusUnit';
+  if(e.key==='+'||e.key==='=')return 'zoomIn';
+  if(e.key==='-')return 'zoomOut';
+  if(e.code==='Digit0'||e.code==='Numpad0')return 'fitMap';
   if(e.code==='BracketLeft'||e.code==='BracketRight')return 'pan';
   if(phase==='aim'&&/^(Digit|Numpad)[1-9]$/.test(e.code))return 'pickUnit';
   if(phase==='aim'&&e.code==='Enter'&&!nativeAction)return 'startTurn';

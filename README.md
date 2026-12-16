@@ -8,7 +8,8 @@ Two players share a device. Each has two tanks and six infantry. Pick any surviv
 
 - **Tanks:** HE, Digger and Split. Tracks grind into steep terrain. Tanks lose health while submerged during their driving turn.
 - **Infantry:** Grenade, bazooka and rifle. The rifle is selected by default and shows a dashed aim line. Hold into steep soil or loose rubble to dig, or press ↑ or W (or tap **Hop**) to clear a small gap. Grenades bounce on a fuse and bazookas can open cover. Special ammo is shared by each team.
-- **Battlefield:** **New map** rolls a different wide battlefield with hills, a lake and a bridge. Infantry can build destructible shelters and ladders. In Build mode, H extends a ladder up and Shift+H excavates a shaft and extends the ladder down. The camera follows the selected unit and shots. Drag the battlefield or use the **Map** slider to pan, then use **Focus unit** to return. Glass shatters, walls can be breached, and unsupported sections fall into solid rubble. Rain fills the lake and new pits. The game waits for the impact and any collapse before handing over.
+- **Battlefield:** **New map** rolls a different wide battlefield with hills, a lake and a bridge. Infantry can build destructible shelters and ladders. In Build mode, H extends a ladder up and Shift+H excavates a shaft and extends the ladder down. Glass shatters, walls can be breached, and unsupported sections fall into solid rubble. Rain fills the lake and new pits. The game waits for the impact and any collapse before handing over.
+- **Camera:** Drag to pan in either direction or use the **Map** slider to move sideways. Scroll, pinch, or use **− / +** to zoom. **Fit map** (0) shows the whole battlefield. **Follow** (C) resumes tracking the selected unit or a shell in flight.
 
 ## Run locally
 

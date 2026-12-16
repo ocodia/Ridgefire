@@ -14,7 +14,7 @@ meter{min-width:12px;flex:1;width:100%;height:9px;background:#2a3946;border-radi
 meter::-webkit-meter-bar{background:#2a3946;border:0;border-radius:3px}meter::-webkit-meter-optimum-value{background:currentColor;border-radius:3px}meter::-moz-meter-bar{background:currentColor}
 #wind{white-space:nowrap;color:#ffe3a2;font-weight:700}
 .display{position:relative;min-width:0;min-height:0;overflow:hidden;background:linear-gradient(#0d1728,#101b28 45%,#101c24)}
-canvas{display:block;width:100%;height:100%;object-fit:contain;object-position:center;aspect-ratio:1104/512}
+.display canvas{position:absolute;inset:0;display:block;width:100%;height:100%}
 .readout{min-height:40px;gap:8px;padding:6px 10px;justify-content:space-between}.readout strong{color:var(--active);white-space:nowrap;font-size:clamp(11px,3.2vw,15px)}.readout span{color:var(--muted);font-size:clamp(10px,2.7vw,13px);text-align:right}
 /* One centreline and one target height across the entire control deck. */
 .controls{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding:6px 12px;min-height:57px}
@@ -104,9 +104,19 @@ fieldset[hidden],.drivebar[hidden]{display:none}
 
 #field{cursor:grab;touch-action:none}
 #field.dragging{cursor:grabbing}
-.camera{position:absolute;top:5px;right:8px;display:flex;align-items:center;gap:7px;border:1px solid #384d5e;border-radius:6px;background:#101c29ee;padding:2px 5px 2px 8px;color:var(--muted);font-size:10px}
-.camera input{width:clamp(64px,14vw,160px);accent-color:var(--active);cursor:ew-resize}
-.camera button{min-height:29px;padding:3px 6px;font-size:11px}
+.camera{position:absolute;top:5px;right:8px;display:flex;align-items:center;gap:5px;max-width:calc(100% - 16px);border:1px solid #384d5e;border-radius:6px;background:#101c29ee;padding:3px 4px;color:var(--muted);font-size:10px}
+.camera label{margin-inline-start:4px}
+.camera input{width:clamp(48px,12vw,144px);min-width:0;margin:0 4px 0 0;accent-color:var(--active);cursor:ew-resize}
+.camera button{min-height:32px;padding:3px 7px;font-size:11px;white-space:nowrap}
+.camera button:disabled{opacity:.48}
+#zoomOut,#zoomIn{min-width:32px;font-size:16px}
+#zoomValue{min-width:4ch;text-align:center;font-variant-numeric:tabular-nums}
+#focusUnit[aria-pressed="true"]{border-color:var(--active);color:var(--active)}
+@media(max-width:440px){.camera label{position:absolute;clip-path:inset(50%)}}
+@media(pointer:coarse){
+ .camera button{min-height:44px}
+ #zoomOut,#zoomIn{min-width:40px}
+}
 
 
 #hop,#digMode{font-size:11px;font-weight:bold;color:var(--active);min-height:44px;padding-inline:4px}
@@ -181,16 +191,16 @@ fieldset[hidden]{display:none!important}
 #reloadGameStatus[hidden]{display:none}
 #turnLengthHint{color:var(--muted);margin-bottom:5px}
 
-#gpuScene{position:absolute;inset:0;pointer-events:none}
+#gpuScene{pointer-events:none}
 #gpuScene[hidden]{display:none}
-#field{position:relative}
 #groundInfo{position:absolute;bottom:8px;left:8px;display:flex;align-items:center;gap:8px;color:#f6eee0;background:#101826f5;border:1px solid #536070;border-radius:5px;padding:6px 9px;pointer-events:none;font-size:12px;font-variant-numeric:tabular-nums}
 #groundInfo[hidden]{display:none}
 #groundInfo b{border-left:8px solid var(--sample);padding-left:6px}
 #groundInfo span{color:#acdcfc}
 #groundInfo meter{flex:none;width:46px;color:#60cafa;height:7px}
 #perf{position:absolute;z-index:1;inset:6px auto auto 8px;background:#101c29e8;border:1px solid #384d5e;border-radius:5px;padding:5px 7px;color:#cfebed;font-size:11px;pointer-events:none;font-variant-numeric:tabular-nums}
-@media(max-width:600px){#perf{top:41px;left:7px;font-size:10px}}
+@media(max-width:650px){#perf{top:51px;left:7px;font-size:10px}}
+@media(max-width:650px) and (pointer:coarse){#perf{top:59px}}
 
 #keyHelp{max-width:min(580px,calc(100vw - 36px));max-height:85vh;overflow:auto;background:#101c29;color:#e9f3f7;border:1px solid #547181;border-radius:10px;padding:16px 20px}
 #keyHelp::backdrop{background:#050912bf}

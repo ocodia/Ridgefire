@@ -10,8 +10,8 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
-<link rel="stylesheet" href="./style.css?v=58">
-<script type="module" src="./game.mjs?v=58"></script>
+<link rel="stylesheet" href="./style.css?v=61">
+<script type="module" src="./game.mjs?v=61"></script>
 </head>
 <body>
 <main>
@@ -25,8 +25,12 @@
     <output id="perf" aria-live="off" aria-label="Performance">Starting experiment…</output>
     <output id="groundInfo" hidden aria-live="off"><b></b><span></span><meter min="0" max="100" aria-label="Ground saturation"></meter></output>
     <div class="camera" role="group" aria-label="Battlefield camera">
-      <label for="pan">MAP</label><input id="pan" type="range" min="0" aria-label="Pan battlefield">
-      <button id="focusUnit" type="button" title="Follow the selected unit">Focus unit</button>
+      <label for="pan">MAP</label><input id="pan" type="range" min="0" aria-label="Pan battlefield horizontally">
+      <button id="zoomOut" type="button" aria-label="Zoom out" title="Zoom out (−)">−</button>
+      <output id="zoomValue" aria-label="Zoom level" aria-live="off">100%</output>
+      <button id="zoomIn" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button>
+      <button id="fitMap" type="button" title="Fit the whole battlefield (0)">Fit map</button>
+      <button id="focusUnit" type="button" title="Follow the selected unit and shots (C)" aria-pressed="true">Follow</button>
     </div>
     <div id="result" hidden><p>ROUND OVER</p><strong id="winner"></strong><button id="again" type="button">Rematch</button></div></div>
     <div class="readout"><strong id="turn" aria-live="polite">Player 1</strong><span id="tip">Pick a shot or a drive.</span><div id="unitKeys" aria-label="Keys for selected unit"></div></div>
@@ -148,7 +152,8 @@
       <dt>E / B / R / G</dt><dd>Dig / Build / Air support / Rope pickup or drop</dd>
       <dt>Build or air support</dt><dd>Shelter: J L width, I K height, U O position. Wall/bridge: J L angle, I K length. Air: J L target, Q strike.</dd>
       <dt>X / Esc</dt><dd>End turn / Cancel Build or Air support</dd>
-      <dt>[ ] / C</dt><dd>Pan / Follow selected unit</dd>
+      <dt>[ ] / C</dt><dd>Pan horizontally / Follow the selected unit and shots</dd>
+      <dt>+ − / 0</dt><dd>Zoom in and out / Fit the whole battlefield. You can also scroll or pinch to zoom and drag to pan.</dd>
       <dt>Tab / Enter</dt><dd>Reach and use any control, including Settings and Rematch</dd>
     </dl>
     <form method="dialog"><button autofocus>Close</button></form>

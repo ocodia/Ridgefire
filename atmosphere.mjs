@@ -1,8 +1,9 @@
-import {W,H,clamp,seeded} from './physics.mjs?v=58';
+import {W,H,clamp,seeded} from './physics.mjs?v=61';
 
-const CELL=6,NX=Math.ceil(W/CELL),NY=Math.ceil(H/CELL),SIZE=NX*NY,DT=1/30;
+const CELL=6,TOP=-96,NX=Math.ceil(W/CELL),NY=Math.ceil((H-TOP)/CELL),SIZE=NX*NY,DT=1/30;
 const field=()=>new Float32Array(SIZE);
 const lerp=(a,b,t)=>a+(b-a)*t;
+const gridY=y=>(y-TOP)/CELL;
 
 // CPU adaptation of Sloshbox Hot Drop's air.wgsl: transport density and
 // temperature with the air, apply buoyancy, then project velocity with pressure.
@@ -83,7 +84,7 @@ export class Vapour {
 export class Atmosphere {
   constructor(seed,wind,gpu=null){
     this.gpu=gpu;this.air=gpu??new Vapour();this.wind=wind;this.time=0;this.rev=-1;this.wetRev=-1;this.nextFog=3;
-    this.rock=new Uint8Array(SIZE);this.seen=new WeakSet();this.positions=new WeakMap();this.plumes=[];this.eddies=[];
+    this.rock=new Uint8Array(SIZE);this.seen=new WeakSet();this.plumes=[];this.eddies=[];
     this.random=seeded(seed^0x61a5eda);this.updated=false;
     if(gpu)return;
     this.canvas=document.createElement('canvas');this.canvas.width=NX;this.canvas.height=NY;
@@ -95,14 +96,14 @@ export class Atmosphere {
     const changed=this.rev!==arena.terrainRev;
     if(changed){
       for(let y=1;y<NY-1;y++)for(let x=1;x<NX-1;x++){
-        this.rock[y*NX+x]=Number(arena.solid((x+.5)*CELL,(y+.5)*CELL));
+        this.rock[y*NX+x]=Number(arena.solid((x+.5)*CELL,TOP+(y+.5)*CELL));
       }
       this.rev=arena.terrainRev;
     }
     if(changed||this.wetRev!==arena.water.rev){
       for(let y=1;y<NY-1;y++)for(let x=1;x<NX-1;x++){
         const k=y*NX+x;
-        this.air.solid[k]=this.rock[k]||arena.water.at((x+.5)*CELL,(y+.5)*CELL)>.40?1:0;
+        this.air.solid[k]=this.rock[k]||arena.water.at((x+.5)*CELL,TOP+(y+.5)*CELL)>.40?1:0;
       }
       this.wetRev=arena.water.rev;
     }
@@ -118,7 +119,7 @@ export class Atmosphere {
     const r=this.random,air=this.air;
     for(const f of arena.flashes)if(!this.seen.has(f)){
       this.seen.add(f);
-      const x=f.x/CELL-.5,y=this.openY(x,f.y/CELL-.5);
+      const x=f.x/CELL-.5,y=this.openY(x,gridY(f.y)-.5);
       this.plumes.push({x,y,age:0,radius:clamp(f.rad/CELL*.23,1.55,2.8)});
       const polarity=r()<.5?-1:1;
       for(const sign of [-1,1])
@@ -127,7 +128,7 @@ export class Atmosphere {
     if(this.time>=this.nextFog&&Math.abs(this.wind)>1){
       const x=NX*(this.wind>0?.16+r()*.29:.55+r()*.29);
       const y=this.openY(x,NY-2);
-      if(y>8)this.plumes.push({x,y:y-3,age:0,radius:2.8+r()*.7,fog:true});
+      if(y>gridY(48))this.plumes.push({x,y:y-3,age:0,radius:2.8+r()*.7,fog:true});
       this.nextFog=this.time+8+r()*8;
     }
     for(const p of this.plumes){
@@ -139,39 +140,29 @@ export class Atmosphere {
       p.age+=DT;
     }
     this.plumes=this.plumes.filter(p=>p.age<(p.fog?2.6:1));
-    for(const s of arena.shots){
-      const x=s.x/CELL-.5,y=s.y/CELL-.5,last=this.positions.get(s)??[x,y];
-      this.positions.set(s,[x,y]);
-      const length=Math.hypot(x-last[0],y-last[1]),count=Math.min(12,Math.max(1,Math.ceil(length*1.8)));
-      for(let i=0;i<count;i++){
-        const t=(i+.5)/count,ax=lerp(last[0],x,t),ay=lerp(last[1],y,t);
-        if(ax<1||ay<1||ax>NX-2||ay>NY-2)continue;
-        air.deposit(ax,ay,.29/count+.065,.095/count,clamp(s.vx*.012,-2.8,2.8)/count,clamp(s.vy*.009,-2.8,2.8)/count,1.35);
-      }
-    }
     // Cool smoke keeps rising after the little flames are gone. Both
     // renderers use the same velocity and terrain/water mask.
     for(const f of arena.craterEmbers??[]){
-      const x=f.x/CELL-.5,y=this.openY(x,(f.y-6)/CELL);
+      const x=f.x/CELL-.5,y=this.openY(x,gridY(f.y-6));
       const remaining=f.life/f.max,strength=.28*remaining;
       air.deposit(x+(r()-.5)*.85,y,strength,.095*remaining,this.wind*.075,-.75,1.6);
     }
     for(const t of arena.tanks??[]){
       if(t.kind!=='tank'||!t.hp||t.broken||t.submerged||t.carriedBy!=null||!(t.engineExhaust>.015))continue;
       const x=(t.x-t.facing*9)/CELL-.5;
-      const y=this.openY(x,((t.rideY??t.y)-10)/CELL-.5);
+      const y=this.openY(x,gridY((t.rideY??t.y)-10)-.5);
       const exhaust=t.engineExhaust;
       air.deposit(x+(r()-.5)*.8,y,.72*exhaust,.13*exhaust,
         this.wind*.075-t.facing*.22,-.85*exhaust,1.55+exhaust*.6);
     }
     for(const e of arena.evaporators??[]){
       if(e.steam<.025)continue;
-      const x=e.x/CELL-.5,y=this.openY(x,e.vent/CELL);
+      const x=e.x/CELL-.5,y=this.openY(x,gridY(e.vent));
       air.deposit(x+(r()-.5)*.9,y,.93*e.steam,.1*e.steam,this.wind*.09,-2.2,2.4);
       air.deposit(x+(r()-.5)*2.2,y-1,.44*e.steam,.04*e.steam,this.wind*.08,-1.8,1.9);
     }
     for(const f of arena.fireEffects?.()??arena.fires??[]){
-      const x=f.x/CELL-.5,y=f.timber?(f.y+7)/CELL:this.openY(x,(f.y-8)/CELL);
+      const x=f.x/CELL-.5,y=f.timber?gridY(f.y+7):this.openY(x,gridY(f.y-8));
       if(f.fuel>.04)air.deposit(x,y,.085*f.fuel,.14*f.fuel,this.wind*.05,-1.5,1.55);
     }
     for(const e of this.eddies){e.x+=this.wind*.85*DT;e.y-=5*DT;e.age+=DT;e.spin*=.971;}
@@ -183,14 +174,15 @@ export class Atmosphere {
       const data=this.image.data,{d,heat}=this.air;
       for(let k=0,j=0;k<SIZE;k++,j+=4){
         const density=d[k];
-        const alpha=Math.min(.82,Math.sqrt(Math.max(0,density-.011))*.73);
+        const edge=clamp((Math.floor(k/NX)+.5)/4,0,1);
+        const alpha=Math.min(.82,Math.sqrt(Math.max(0,density-.011))*.73)*edge;
         const warm=Math.min(1,heat[k]*1.12);
         data[j]=143+78*warm;data[j+1]=167+22*warm;data[j+2]=190+14*warm;
         data[j+3]=Math.round(alpha*32)*255/32;
       }
       this.ctx.putImageData(this.image,0,0);this.updated=false;
     }
-    ctx.save();ctx.imageSmoothingEnabled=false;ctx.drawImage(this.canvas,0,0,W,NY*CELL);ctx.restore();
+    ctx.save();ctx.imageSmoothingEnabled=false;ctx.drawImage(this.canvas,0,TOP,W,NY*CELL);ctx.restore();
   }
 }
-export const vapourGrid={width:NX,height:NY,dt:DT};
+export const vapourGrid={width:NX,height:NY,cell:CELL,top:TOP,dt:DT};

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Atmosphere,Vapour,vapourGrid} from '../atmosphere.mjs';
-const {width:w,height:h,dt}=vapourGrid;
+import {Arena} from '../physics.mjs';
+const {width:w,height:h,cell,top,dt}=vapourGrid;
 function centre(air){
   let sum=0,x=0,y=0;
   for(let i=0;i<air.d.length;i++){const a=air.d[i];sum+=a;x+=(i%w)*a;y+=Math.floor(i/w)*a;}
@@ -34,11 +35,23 @@ test('tank exhaust enters the shared airflow with crater smoke and evaporator va
     craterEmbers:[{x:900,y:380,life:1,max:1}],evaporators:[{x:1200,vent:360,steam:.5}]};
   atmosphere.step(arena);
   assert.equal(deposits.length,4);
-  assert.ok(deposits[1][0]<tank.x/6&&deposits[1][1]<tank.y/6);
+  const [exhaustX,exhaustY]=deposits[1];
+  assert.ok((exhaustX+.5)*cell<tank.x&&(exhaustY+.5)*cell+top<tank.y);
   assert.ok(deposits[1][2]>deposits[0][2]);
   assert.ok(deposits[1][4]<0&&deposits[1][5]<0);
   deposits.length=0;
   tank.submerged=true;
   atmosphere.step(arena);
   assert.equal(deposits.length,3);
+});
+
+test('shell smoke keeps spawning while the projectile flies high above the old sky edge',()=>{
+  const arena=new Arena(42,{water:false});
+  arena.shots.push({x:1200,y:-1200,vx:125,vy:-90,type:'he',age:0});
+  for(let i=0;i<30;i++)arena.step(1/120);
+  assert.ok(arena.wake.length>5);
+  assert.ok(arena.wake.every(p=>p.y<-1150));
+  arena.shots.length=0;
+  for(let i=0;i<150;i++)arena.step(1/120);
+  assert.equal(arena.wake.length,0);
 });

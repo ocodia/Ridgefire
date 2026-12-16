@@ -1,13 +1,15 @@
 
-const AW:u32=480u;
-const AH:u32=86u;
+override AW:u32;
+override AH:u32;
+override AIR_TOP:f32;
+override AIR_CELL:f32;
 const WW:u32=480u;
 const WH:u32=94u;
 const STEP:f32=0.033333334;
 struct Params {
-  camera:f32, parallax:f32, time:f32, wind:f32,
+  cameraX:f32, cameraY:f32, scale:f32, time:f32,
   seed:f32, cloudNear:f32, cloudFar:f32, smoke:f32,
-  mass:f32, viewW:f32, viewH:f32, pad:f32,
+  mass:f32, wind:f32,
 }
 @group(0) @binding(0) var<uniform> p:Params;
 @group(0) @binding(1) var<storage,read> state:array<vec4f>;
@@ -34,7 +36,7 @@ fn index(c:vec2i)->u32 {
 }
 fn solid(c:vec2i)->bool {
   if(any(c<=vec2i(0))||c.x>=i32(AW)-1||c.y>=i32(AH)-1){return true;}
-  return rock[index(c)]!=0u||wetAt((vec2f(c)+0.5)*6.)>.4;
+  return rock[index(c)]!=0u||wetAt((vec2f(c)+0.5)*AIR_CELL+vec2f(0.,AIR_TOP))>.4;
 }
 fn sampleCell(c:vec2i, fallback:vec4f)->vec4f {
   if(solid(c)){return fallback;}
@@ -103,7 +105,7 @@ fn noise(q:vec2f,seed:u32)->f32 {
     mix(noiseHash(a+EY,seed),noiseHash(a+EX+EY,seed),f.x),f.y);
 }
 fn clouds(pos:vec2f,base:vec3f,high:bool)->vec3f {
-  let top=select(75.,13.,high);let band=select(124.,92.,high);
+  let top=select(75.,-360.,high);let band=select(124.,464.,high);
   let v=(pos.y-top)/band;
   if(v<=0.||v>=1.){return base;}
   let seed=u32(p.seed)+select(151u,431u,high);
@@ -125,20 +127,34 @@ fn vertex(@builtin(vertex_index) id:u32)->@builtin(position) vec4f{
 }
 @fragment
 fn shade(@builtin(position) pix:vec4f)->@location(0) vec4f{
-  let pos=vec2f(pix.x+p.camera,pix.y);
-  let skyPos=vec2f(pix.x+p.parallax,pix.y);
-  var rgb=textureLoad(backdrop,vec2i(skyPos),0).rgb;
+  let screen=pix.xy/p.scale;
+  let pos=screen+vec2f(p.cameraX,p.cameraY);
+  let skyPos=screen+vec2f(p.cameraX*.72,p.cameraY);
+  let end=vec2i(textureDimensions(backdrop))-vec2i(1);
+  var rgb:vec3f;
+  if(skyPos.y<0.){
+    let fade=clamp(-skyPos.y/900.,0.,1.);
+    let cell=vec2i(floor(skyPos/32.));
+    let offset=vec2f(noiseHash(cell,u32(p.seed)),noiseHash(cell,u32(p.seed)+11u))*28.+2.;
+    let star=select(0.,.46,distance(skyPos-vec2f(cell)*32.,offset)<.85);
+    let base=mix(vec3f(13.,23.,40.),vec3f(8.,16.,32.),fade)/255.;
+    rgb=mix(base,vec3f(.76,.86,.91),star);
+  }else{
+    rgb=textureLoad(backdrop,clamp(vec2i(skyPos),vec2i(0),end),0).rgb;
+  }
   let cloudPos=floor(skyPos*.25)*4.+2.;
   rgb=clouds(cloudPos,clouds(cloudPos,rgb,true),false);
+  if(pos.y<AIR_TOP){return vec4f(rgb,1.);}
   let a=wetAt(floor(pos/3.)*3.+1.5);
   if(a>=.28){
     let rim=wetAt(floor(pos/3.)*3.+vec2f(1.5,-1.44))<.28;
     let tint=select(vec3f(29.,132.,158.),vec3f(124.,214.,219.),rim)/255.;
     rgb=mix(rgb,tint,clamp((a-.28)*3.8+.17,0.,1.)*select(.78,.94,rim));
   }
-  if(p.smoke>0.){
-    let air=state[index(vec2i(floor(pos/6.)))];
-    let alpha=round(min(.82,sqrt(max(0.,air.z-.011))*.73)*32.)/32.;
+  if(p.smoke>0.&&pos.x>=0.&&pos.x<f32(end.x+1)){
+    let air=state[index(vec2i(floor((pos-vec2f(0.,AIR_TOP))/AIR_CELL)))];
+    let fade=clamp((pos.y-AIR_TOP)/(4.*AIR_CELL),0.,1.);
+    let alpha=round(min(.82,sqrt(max(0.,air.z-.011))*.73)*fade*32.)/32.;
     let warm=min(1.,air.w*1.12);
     rgb=mix(rgb,(vec3f(143.,167.,190.)+warm*vec3f(78.,22.,14.))/255.,alpha);
   }

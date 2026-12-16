@@ -1,6 +1,6 @@
-import {maxImpact,ROCK,CLAY,SAND,GRAVEL,TOPSOIL,TURF,SILT,natural,terrainTypes} from './terrain.mjs?v=58';
+import {maxImpact,ROCK,CLAY,SAND,GRAVEL,TOPSOIL,TURF,SILT,natural,terrainTypes} from './terrain.mjs?v=61';
 export {ROCK,CLAY,SAND,GRAVEL,TOPSOIL,TURF,SILT,natural};
-import {Water} from './water.mjs?v=58';
+import {Water} from './water.mjs?v=61';
 export const W=2880,H=512,C=4,N=W/C,M=H/C,G=218;
 export const DRIVE_SECONDS=30,MIN_TURN_SECONDS=10,MAX_TURN_SECONDS=120;
 export function normaliseTurnSeconds(value){
@@ -56,6 +56,7 @@ export function tankTrackPose(t,surface){
 export function tankBodyY(t,surface){return tankTrackPose(t,surface).y;}
 
 export const DYNAMITE_FUSE=5;
+export const WAKE_LIFETIME=1.15;
 export const types={
   he:{name:'HE',radius:49,damage:75},
   dig:{name:'Digger',radius:43,damage:55},
@@ -2647,11 +2648,11 @@ export class Arena{
       const oldVy=s.vy, ox=s.x,oy=s.y;
       const grenade=s.type==='grenade',air=s.type==='airburst'||s.type==='fireDrop'||s.type==='bunker';
       s.age+=dt;if(!air)this.advanceShotVelocity(s,dt);s.x+=s.vx*dt;s.y+=s.vy*dt;
-      if(s.y>0&&this.wake.length<190){
+      if(this.wake.length<320){
         s.tail=(s.tail??0)+dt;
         if(s.tail>=.021){
           s.tail=0;const a=Math.atan2(s.vy,s.vx);
-          this.wake.push({x:s.x-Math.cos(a)*8,y:s.y-Math.sin(a)*8,a,life:.38,buoy:-7});
+          this.wake.push({x:s.x-Math.cos(a)*8,y:s.y-Math.sin(a)*8,life:WAKE_LIFETIME,buoy:-7});
         }
       }
       if(s.x < -40||s.x>W+40||s.y>H+30||s.age>9)return [];

@@ -1,4 +1,4 @@
-import {W,clamp,seeded} from './physics.mjs?v=58';
+import {W,clamp,seeded} from './physics.mjs?v=61';
 
 export const skyDrift=(wind,depth)=>wind*(depth===0?1.6:3.1);
 const wrap=(n,p)=>((n%p)+p)%p;
@@ -31,11 +31,11 @@ export function bankDensity(seed,depth){
 }
 const PERIOD=W*4,CELL=4,PAD=16,PIXELS=Math.ceil((W+2*PAD)/CELL),REFRESH=1/6;
 function layer(seed,depth){
-  const canvas=document.createElement('canvas'),h=depth===0?23:31;
+  const canvas=document.createElement('canvas'),h=depth===0?46:31;
   canvas.width=PIXELS;canvas.height=h;
   const ctx=canvas.getContext('2d'),image=ctx.createImageData(PIXELS,h),density=bankDensity(seed,depth);
   const offset=seeded(seed^0xb37)()*PERIOD;
-  return {canvas,ctx,image,density,y:depth===0?13:75,h:h*CELL,offset,base:offset,next:0,depth};
+  return {canvas,ctx,image,density,y:depth===0?-360:75,h:depth===0?464:124,offset,base:offset,next:0,depth};
 }
 function raster(l,time){
   const {image,ctx,density,depth}=l;

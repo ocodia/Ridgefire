@@ -44,3 +44,24 @@ test('a forced storm starts immediately and severity increases physical rainfall
   const normal=measure(1),heavy=measure(4);
   assert.ok(normal>0&&heavy>normal*3);
 });
+
+test('storm streaks cover a high sky viewport without supplying extra ground water',()=>{
+  const rain=new Rain(42);
+  const arena=new Arena(42,{water:false});
+  rain.setOverride('storm',2);
+  rain.step(arena,1/60);
+  const view={x:700,y:-4000,w:1400,h:750,scale:1};
+  const streaks=[];
+  const ctx={beginPath(){},moveTo(x,y){streaks.push({x,y});},lineTo(){},stroke(){},save(){},restore(){}};
+  const mass=rain.massCredit,dropCount=rain.drops.length;
+  rain.paint(ctx,view);
+  assert.ok(streaks.length>20);
+  assert.ok(streaks.every(({x,y})=>x>=680&&x<=2120&&y>=-4000&&y<=-3234));
+  assert.equal(rain.massCredit,mass);
+  assert.equal(rain.drops.length,dropCount);
+  rain.setOverride('dry',2);
+  rain.step(arena,1/60);
+  streaks.length=0;
+  rain.paint(ctx,view);
+  assert.equal(streaks.length,0);
+});

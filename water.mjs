@@ -1,6 +1,6 @@
-import {Fluid,NX,NY,STEP} from './sloshbox/solver.mjs?v=58';
-import {ROCK,SILT,terrainTypes} from './terrain.mjs?v=58';
-import {burst} from './sloshbox/burst.mjs?v=58';
+import {Fluid,NX,NY,STEP} from './sloshbox/solver.mjs?v=61';
+import {ROCK,SILT,terrainTypes} from './terrain.mjs?v=61';
+import {burst} from './sloshbox/burst.mjs?v=61';
 
 export const WATER_WIDTH=NX,WATER_HEIGHT=NY;
 const SPACING=.65,PAD=.28;
