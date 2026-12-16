@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Arena,N,C,aimBandCells,arcingAimEdges} from '../physics.mjs';
+import {Arena,N,C,ROCK} from '../physics.mjs';
 
 function lot(){
   const a=new Arena(14,{squads:true,water:false,forest:false});
@@ -10,11 +10,10 @@ function lot(){
   a.buildShape='shelter';
   return {a,u};
 }
-test('the generated buildings have timber floors and stone supports, not blue strips',()=>{
+test('new maps start with no shelters or building ladders',()=>{
   const a=new Arena(14,{squads:true});
-  assert.ok(a.ground.includes(2));
-  assert.ok(a.ground.includes(3));
-  assert.ok(!a.ground.includes(6));
+  assert.ok(!a.ground.includes(2)&&!a.ground.includes(3));
+  assert.equal(a.shelterLadders.length,0);
 });
 test('infantry can resize and stack supported storeys without ending their turn',()=>{
   const {a}=lot();
@@ -48,77 +47,45 @@ test('stone resists fire and takes more rifle strikes to chip than timber',()=>{
   assert.equal(a.chipSurface(sx,sy,2,80),false);
   assert.equal(a.chipSurface(sx,sy,2,80),true);
 });
-test('aim guides show a long band following shots without modifying the live round',()=>{
-  const {a,u}=lot();const t=a.team(0)[0];
-  t.x=1000;t.y=385;t.angle=40;t.power=78;t.facing=1;
-  const [low,centre,high]=a.shotFan(t);
-  assert.ok(Math.abs(centre.at(-1).x-t.x)>450);
-  assert.ok(Math.abs(low[30].y-high[30].y)>20);
-  assert.equal(a.shots.length,0);
-  u.shell='rifle';assert.equal(a.shotFan(u).length,3);
-  u.shell='dynamite';assert.deepEqual(a.shotFan(u),[]);
+test('ballistic previews end at the predicted ground contact even at high elevation',()=>{
+  const {a}=lot(),tank=a.team(0)[0];
+  Object.assign(tank,{x:1500,y:350,power:100,angle:86});
+  for(const unit of a.tanks)if(unit!==tank)unit.x=40;
+  for(const facing of [-1,1]){
+    tank.facing=facing;
+    const trace=a.aimTrace(tank);
+    assert.ok(trace.path.some(p=>p.y<0));
+    assert.ok(a.solid(trace.impact.x,trace.impact.y));
+    assert.deepEqual(trace.path.at(-1),trace.impact);
+  }
 });
 
-test('wind bends the aim zone and live shots stay between its two widening edges',()=>{
+test('grenade previews show bounces and detonation points in the same terrain',()=>{
   const {a,u}=lot();
-  a.ground.fill(0);
-  const tank=a.team(0)[0];
-  for(const [t,shell] of [[u,'rifle'],[u,'grenade'],[u,'rocket'],[tank,'he']]){
-    t.x=1000;t.y=290;t.angle=24;t.shell=shell;t.facing=1;t.power=68;
-    const rifle=shell==='rifle',dt=1/120;
-    const width=(fan,i)=>Math.hypot(fan[0][i].x-fan[2][i].x,fan[0][i].y-fan[2][i].y);
-    a.wind=-6;const left=a.shotFan(t);
-    a.wind=6;const right=a.shotFan(t);
-    assert.equal(width(right,0),0);
-    assert.ok(width(right,18)>width(right,6)*2);
-    assert.ok(right[1][18].x>left[1][18].x);
-    for(const bias of [-.94,-.29,.12,.87]){
-      const shot=a.withShotSpread(rifle?a.rifleRound(t):a.launch(t),t,bias);
-      for(let i=1;i<=54;i++){
-        shot.age+=dt;
-        if(rifle)assert.equal(a.traceRifleStep(shot,dt),null);
-        else {a.advanceShotVelocity(shot,dt);shot.x+=shot.vx*dt;shot.y+=shot.vy*dt;}
-        if(i%3!==0)continue;
-        const low=right[0][i/3],high=right[2][i/3],k=(bias+1)/2;
-        assert.ok(Math.abs(shot.x-(low.x+(high.x-low.x)*k))<1e-8);
-        assert.ok(Math.abs(shot.y-(low.y+(high.y-low.y)*k))<1e-8);
-      }
-    }
-  }
+  Object.assign(u,{shell:'grenade',x:1000,y:398,angle:18,power:60,facing:1});
+  const trace=a.aimTrace(u);
+  assert.ok(trace.bounces.length>0);
+  assert.ok(trace.impact.x>u.x);
+  assert.deepEqual(trace.path.at(-1),trace.impact);
 });
 
-test('a folded cone is filled as a union, with every section wound the same way',()=>{
-  const p=(x,y)=>({x,y});
-  const cells=aimBandCells([p(0,0),p(4,-4),p(8,4)],[p(0,0),p(4,4),p(8,-4)]);
-  assert.deepEqual(cells.map(c=>c.length),[3,4]);
-  for(const cell of cells){
-    const area=cell.reduce((area,a,i)=>{const b=cell[(i+1)%cell.length];return area+a.x*b.y-a.y*b.x;},0);
-    assert.ok(area>0,'overlapping cells add coverage instead of cutting holes');
+test('gusts change the preview between turns and live rounds retain launch wind',()=>{
+  const {a}=lot(),tank=a.team(0)[0];
+  Object.assign(tank,{x:1500,y:350,power:80,angle:65});
+  const winds=new Set(),initial=a.aimTrace(tank).impact.x;
+  for(let i=0;i<120*24;i++){
+    a.updateWind(1/120);
+    winds.add(a.firingWind);
   }
-  assert.deepEqual(aimBandCells([p(0,0),p(0,1)],[p(0,0),p(0,1)]),[]);
+  assert.ok([...winds].some(w=>w<-1)&&[...winds].some(w=>w>1));
+  assert.notEqual(a.aimTrace(tank).impact.x,initial);
+  const live=a.withShotSpread(a.launch(tank),tank,.35),reference={...live};
+  a.advanceShotVelocity(reference,1/120);
+  a.wind=-a.wind;
+  a.advanceShotVelocity(live,1/120);
+  assert.equal(live.vx,reference.vx);
 });
-test('the displayed tank cone turns smoothly and keeps widening after the apex',()=>{
-  const {a}=lot();const tank=a.team(0)[0];
-  tank.x=1500;tank.y=350;tank.power=68;tank.angle=50;a.wind=-1;
-  for(const dir of [-1,1]){
-    tank.facing=dir;
-    const fan=a.shotFan(tank),[left,right]=arcingAimEdges(...fan),centre=fan[1];
-    let previousWidth=0;
-    for(let i=0;i<centre.length;i++){
-      const width=Math.hypot(left[i].x-right[i].x,left[i].y-right[i].y);
-      assert.ok(width+1e-9>=previousWidth);
-      previousWidth=width;
-      for(const edge of [left,right]){
-        if(i<1||i>=edge.length-1||centre[i].y>512)continue;
-        const p=edge[i-1],q=edge[i],r=edge[i+1];
-        const dx=q.x-p.x,dy=q.y-p.y,ex=r.x-q.x,ey=r.y-q.y;
-        assert.ok(Math.abs(Math.atan2(dx*ey-dy*ex,dx*ex+dy*ey))<.16,'no elbow at the descending edge');
-      }
-    }
-    assert.equal(left[0].x,right[0].x);
-    assert.ok(previousWidth>50&&previousWidth<=144);
-  }
-});
+
 test('infantry enters at ground level and climbs two timber floors in both directions',()=>{
   const {a,u}=lot();a.shelterLadders.length=0;
   assert.ok(a.placeBuild());
@@ -349,4 +316,52 @@ test('building fells trees that overlap the shelter, but preview and rejected bu
   a.driveTime=time;
   assert.ok(a.placeBuild());assert.equal(inside.down,true);assert.equal(outside.down,false);
   assert.ok(a.wreck.some(p=>p.part==='branch'));
+});
+
+test('infantry build and extend a freestanding ladder upwards',()=>{
+  const {a,u}=lot();
+  assert.ok(a.placeShaftLadder(-1));
+  assert.equal(a.shelterLadders[0].top,360);
+  assert.ok(a.solid(1002,400));
+  a.steerClimb(-1);
+  for(let i=0;i<70;i++)a.step(1/120);
+  assert.equal(u.y+u.foot,360);
+  assert.ok(a.placeShaftLadder(-1));
+  assert.equal(a.shelterLadders.length,1);
+  assert.equal(a.shelterLadders[0].top,320);
+});
+
+test('building down digs a climbable shaft and stops at rock',()=>{
+  const {a,u}=lot();
+  a.ground.fill(ROCK,107*N,108*N);
+  assert.ok(a.placeShaftLadder(1));
+  const [ladder]=a.shelterLadders;
+  assert.equal(ladder.top,400);
+  assert.equal(ladder.bottom,428);
+  assert.equal(a.surface(ladder.x),428);
+  assert.equal(a.material(ladder.x,428),ROCK);
+  assert.ok(a.solid(ladder.x+8,412));
+  a.steerClimb(1);
+  for(let i=0;i<75;i++)a.step(1/120);
+  assert.equal(u.y+u.foot,428);
+  assert.equal(a.placeShaftLadder(1),false);
+});
+
+test('the preview predicts a live round’s impact using its sampled spread and launch wind',()=>{
+  for(const angle of [28,60,85]){
+    const {a}=lot();
+    a.phase='aim';a.turnCursor[0]=0;
+    const tank=a.activeUnit;
+    Object.assign(tank,{x:900,y:392,power:71,angle,facing:1});
+    for(const unit of a.tanks)if(unit!==tank)unit.x=40;
+    a.wind=-4.5;
+    const expected=a.aimTrace(tank,.5).impact;
+    a.shotRandom=()=>.75;
+    assert.ok(a.startDrive());
+    assert.ok(a.fire());
+    let impact;
+    a.blast=(x,y)=>{impact={x,y};};
+    for(let i=0;i<120*9&&!impact;i++)a.step(1/120);
+    assert.deepEqual(impact,expected);
+  }
 });

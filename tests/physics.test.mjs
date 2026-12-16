@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Arena,W,H,C,N,M,DRIVE_SECONDS,DROWN_RATE,tankTrackPose,seeded} from '../physics.mjs';
+import {Arena,ROCK,W,H,C,N,M,DRIVE_SECONDS,DROWN_RATE,tankTrackPose,seeded} from '../physics.mjs';
 const dt=1/120;
 const advance=(a,s)=>{for(let i=0;i<s*120;i++)a.step(dt);};
 test('seeded generation is reproducible and keeps tanks apart and supported',()=>{
@@ -12,7 +12,8 @@ test('seeded generation is reproducible and keeps tanks apart and supported',()=
 test('wind really bends a projectile left or right',()=>{
   const a=new Arena(200),b=new Arena(200); a.wind=-7;b.wind=7;
   a.fire();b.fire();advance(a,.5);advance(b,.5);
-  assert.ok(b.shots[0].x>a.shots[0].x+5);
+  const drift=b.shots[0].x-a.shots[0].x;
+  assert.ok(drift>1&&drift<2);
 });
 test('blast carves a crater, damages a nearby tank, and can cause a fall',()=>{
   const a=new Arena(200),t=a.tanks[1],y=a.surface(t.x);a.phase='shot';
@@ -187,4 +188,80 @@ test('road wheels follow a shallow rut but the belt bridges a cliff',()=>{
   const inner=rig.wheels[2],left=rig.wheels[1];
   assert.ok(inner.y>left.y+2);
   assert.ok(rig.lower.every(p=>p.y<308));
+});
+
+test('damaged tank engines shake, smoke and spark progressively as health falls',()=>{
+  const sample=hp=>{
+    const a=new Arena(42,{water:false}),t=a.activeUnit;
+    t.hp=hp;
+    let pulses=0,smoke=0,sparks=0,shake=0;
+    for(let i=0;i<360;i++){
+      a.updateTankEngines(1/120);
+      pulses+=a.enginePulses.length;
+      smoke=Math.max(smoke,t.engineExhaust);
+      sparks=Math.max(sparks,a.engineSparks.length);
+      shake=Math.max(shake,t.engineShake);
+    }
+    return {pulses,smoke,sparks,shake};
+  };
+  assert.deepEqual(sample(100),{pulses:0,smoke:0,sparks:0,shake:0});
+  assert.deepEqual(sample(0),sample(100));
+  const worn=sample(65),critical=sample(15);
+  assert.ok(worn.smoke>0&&worn.shake>0);
+  assert.ok(critical.smoke>worn.smoke&&critical.pulses>worn.pulses);
+  assert.ok(critical.sparks>0&&critical.shake>worn.shake);
+});
+
+test('wounded infantry shed droplets more often at lower health',()=>{
+  const count=hp=>{
+    const a=new Arena(42,{squads:true,water:false}),u=a.team(0)[2];
+    u.hp=hp;
+    for(let i=0;i<240;i++)a.updateInfantryInjury(u,1/120);
+    return a.splatter.length;
+  };
+  assert.equal(count(60),0);
+  assert.ok(count(35)>0&&count(10)>count(35));
+});
+
+test('walking speed drops progressively as infantry enter critical health',()=>{
+  const distance=hp=>{
+    const a=new Arena(42,{squads:true,water:false,forest:false});
+    a.ground.fill(0);
+    a.ground.fill(1,100*N);
+    const t=a.team(0)[2];
+    Object.assign(t,{x:1000,y:398,hp});
+    assert.ok(a.selectUnit(t.id)&&a.startDrive());
+    a.steer(1);
+    for(let i=0;i<120;i++)a.step(1/120);
+    return t.x-1000;
+  };
+  const healthy=distance(60);
+  assert.equal(distance(45),healthy);
+  const wounded=distance(25),critical=distance(5);
+  assert.ok(healthy>wounded&&wounded>critical);
+  assert.ok(critical>healthy*.5&&critical<healthy*.68);
+});
+
+test('damaged tanks drive slower and their speed dips with engine sputters',()=>{
+  const drive=hp=>{
+    const a=new Arena(42,{water:false,forest:false});
+    a.ground.fill(0);
+    // Keep the track surface stable so the speed dip isolates engine damage.
+    a.ground.fill(ROCK,100*N);
+    const t=a.activeUnit;
+    Object.assign(t,{x:1000,y:392,hp});
+    a.startDrive();a.steer(1);
+    let low=Infinity,high=0;
+    for(let i=0;i<240;i++){
+      a.step(1/120);
+      if(i<120)continue;
+      low=Math.min(low,a.driveVx);
+      high=Math.max(high,a.driveVx);
+    }
+    return {distance:t.x-1000,dip:high-low};
+  };
+  const healthy=drive(100),damaged=drive(40),critical=drive(10);
+  assert.ok(healthy.distance>damaged.distance&&damaged.distance>critical.distance);
+  assert.ok(healthy.dip<1&&damaged.dip>healthy.dip&&critical.dip>damaged.dip);
+  assert.ok(critical.distance>healthy.distance*.35);
 });

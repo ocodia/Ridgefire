@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Arena,HELI_FUEL,HELIPAD,N,C} from '../physics.mjs';
+import {Arena,HELI_FUEL,HELIPAD} from '../physics.mjs';
 
 const dt=1/120;
 const tick=(a,n)=>{for(let i=0;i<n;i++)a.step(dt);};
@@ -22,28 +22,19 @@ test('each helicopter spawns on its own service pad with a separate full loadout
       const h=a.team(team).at(-1),pad=a.helipads[team];
       assert.equal(h.x,pad.x);assert.equal(h.y+h.foot,pad.y);
       assert.equal(a.material(h.x,pad.y),HELIPAD);
-      assert.ok(pad.base-pad.y>=40);
+      assert.equal(pad.base,pad.y);
       assert.ok(a.water.at(h.x,pad.y-2)<.1);
-      for(const wall of [h.x-16,h.x+16]){
-        assert.equal(a.material(wall,pad.y+12),2);
-        assert.equal(a.material(wall,pad.base),1);
-      }
       assert.equal(h.fuel,HELI_FUEL);
       assert.deepEqual(h.ammo,{heliMissile:3,heliBomb:2});
       assert.equal(h.landed,true);
     }
   }
 });
-test('rooftop pad is anchored to the building, not suspended after its supports are removed',()=>{
+test('destroying the ground-level pad disables the service point',()=>{
   const a=new Arena(42,{squads:true,water:false}),pad=a.helipads[0];
-  const {x,y,base}=pad;
-  a.detach();
   assert.ok(a.padReady(pad));
-  for(let xx=x-24;xx<x+24;xx+=C)
-    a.ground[((base-2*C)/C)*N+xx/C]=0;
-  a.detach();
+  a.blast(pad.x,pad.y,'he');
   assert.equal(a.padReady(pad),false);
-  assert.ok(a.chunks.some(chunk=>chunk.cells.some(([cx,cy,material])=>cx===x&&cy===y&&material===HELIPAD)));
 });
 test('flight accelerates gradually, brakes into hover and holds position between turns',()=>{
   const {a,h}=active(),y=h.y;

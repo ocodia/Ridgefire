@@ -1,4 +1,6 @@
-import {Water} from './water.mjs?v=39';
+import {maxImpact,ROCK,CLAY,SAND,GRAVEL,TOPSOIL,TURF,SILT,natural,terrainTypes} from './terrain.mjs?v=58';
+export {ROCK,CLAY,SAND,GRAVEL,TOPSOIL,TURF,SILT,natural};
+import {Water} from './water.mjs?v=58';
 export const W=2880,H=512,C=4,N=W/C,M=H/C,G=218;
 export const DRIVE_SECONDS=30,MIN_TURN_SECONDS=10,MAX_TURN_SECONDS=120;
 export function normaliseTurnSeconds(value){
@@ -14,12 +16,15 @@ const FLAME_REACH=132,FLAME_TIME=.27,SOIL_GRAVITY=325,SOIL_SPEED=146;
 // Arcade HP per second at full heat; infantry can escape a brief exposure.
 const FIRE_DAMAGE={tank:2.8,infantry:28,helicopter:7};
 const crushable=mat=>mat===2||mat===3||mat===4||mat===6||mat===BUILD_MATERIAL;
-const diggable=mat=>mat===1||mat===5||mat===TIMBER||crushable(mat);
+const loose=mat=>mat===5||(natural(mat)&&mat!==ROCK);
+const diggable=mat=>loose(mat)||mat===TIMBER||crushable(mat);
 const structureFuel=mat=>mat===3||mat===BUILD_MATERIAL||mat===TIMBER;
 const fireSteps=[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
 export const BUILD_MIN=24,BUILD_MAX=192,BUILD_MATERIAL=7,TIMBER=8;
 export const SHELTER_LIMITS={width:[40,112],height:[36,64],offset:[-144,144]};
 export const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
+export const infantryLimp=t=>clamp(1-t.hp/40,0,1);
+const tankPowerLoss=t=>clamp(1-t.hp/60,0,1);
 // The lower run is sampled independently of the rigid hull. Travel is
 // limited so the belt can follow ruts without stretching into a ravine.
 const trackSole=[[-12,4.5],[-10,6],[-8,6],[-6,6],[-4,6],[-2,6],[0,6],[2,6],[4,6],[6,6],[8,6],[10,6],[12,4.5]];
@@ -82,60 +87,102 @@ export function seeded(seed){
 }
 // Fill the union of small swept cross-sections, not one long polygon:
 // rising and falling boundary arcs can cross at different times.
-export function aimBandCells(near,far){
-  const turn=(a,b,c)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
-  const hullOf=points=>{
-    points.sort((a,b)=>a.x-b.x||a.y-b.y);
-    const half=ordered=>{
-      const side=[];
-      for(const p of ordered){
-        while(side.length>=2&&turn(side.at(-2),side.at(-1),p)<=0)side.pop();
-        side.push(p);
+function layStrata(ground,heights,profile,basins,pads,phase){
+  for(let col=0;col<N;col++){
+    const x=col*C,surface=heights[col];
+    const wave=Math.sin(x/47+phase),ripple=Math.sin(x/13-phase);
+    const top=surface/C;
+    const padDistance=Math.min(...pads.map(p=>Math.max(p.lo-x,x-p.hi,0)));
+    const first=top+(padDistance===0?1:0);
+    if(profile==='Terraces'){
+      // Beds cross the stepped slopes and continue under the lake.
+      for(let row=first;row<M;row++){
+        const y=row*C;
+        const fold=12*Math.sin(x/62+y/56+phase)+4*ripple+8*Math.sin(x/170-y/30);
+        const band=(y+fold+phase*18)%84;
+        const width=12+7*Math.sin(x/82-y/42+phase);
+        if(band<width||band>=25&&band<30&&wave>-.5)ground[row*N+col]=CLAY;
       }
-      side.pop();return side;
-    };
-    return [...half(points),...half(points.reverse())];
-  };
-  const cells=[];
-  for(let i=1;i<Math.min(near.length,far.length);i++){
-    const hull=hullOf([near[i-1],far[i-1],near[i],far[i]]);
-    if(hull.length>=3)cells.push(hull);
+    }else if(profile==='Highlands'){
+      const slope=Math.abs(heights[Math.min(N-1,col+4)]-heights[Math.max(0,col-4)]);
+      const ridge=clamp((344-surface)/96,0,1);
+      const thickness=Math.round(16*ridge+3*wave+2*ripple);
+      const cover=Math.round(Math.max(0,8-padDistance/4,6+2*wave-slope/3));
+      if(thickness>=4)for(let j=cover;j<thickness&&top+j<M;j++)ground[(top+j)*N+col]=ROCK;
+    }
+    // Fine sediment collects in low hollows and below the beach shelves.
+    if(profile==='Lowlands'&&surface>338+9*wave&&padDistance>0){
+      const layers=Math.min(6,2+Math.floor((surface-328)/10));
+      for(let row=top;row<Math.min(M,top+layers);row++)ground[row*N+col]=SILT;
+    }
+    // Taper the shoreline deposits into the banks and the deep lake bed.
+    for(const bank of basins){
+      const depth=surface-bank.level;
+      const margin=bank.half+24+8*wave-Math.abs(x-bank.x);
+      if(margin>0&&depth>18+6*wave){
+        for(let row=first;row<Math.min(M,top+5);row++)ground[row*N+col]=SILT;
+      }
+      const thickness=Math.round(Math.min(6+2*wave+ripple,margin/3,(36-depth)/3));
+      const sand=Math.round(3+2*ripple+wave-depth/16);
+      for(let row=first;row<top+thickness&&row<M;row++)
+        ground[row*N+col]=row-top<sand?SAND:GRAVEL;
+    }
+    // Only original, dry soil grows turf. Excavation and fill expose bare earth.
+    if(ground[top*N+col]!==1||pads.some(p=>p.foundation&&x>=p.lo&&x<=p.hi))continue;
+    if(basins.some(b=>Math.abs(x-b.x)<=b.half&&surface>=b.level))continue;
+    ground[top*N+col]=TURF;
+    const bottom=Math.min(M,top+(wave+ripple>.4?3:2));
+    for(let row=top+1;row<bottom&&ground[row*N+col]===1;row++)
+      ground[row*N+col]=TOPSOIL;
   }
-  return cells;
 }
-// Display a smooth uncertainty guide, not the exact envelope of every
-// trajectory. Offset the nominal arc across its local direction of travel
-// so the sides turn with the arc instead of meeting in an elbow.
-export function arcingAimEdges(near,centre,far){
-  if(centre.length<3)return [near,far];
-  const distance=[0];
-  let radius=Infinity;
-  for(let i=1;i<centre.length;i++){
-    const p=centre[i-1],q=centre[i],dx=q.x-p.x,dy=q.y-p.y,ds=Math.hypot(dx,dy);
-    distance[i]=distance[i-1]+ds;
-    if(i<centre.length-1&&ds>1e-6){
-      const r=centre[i+1],ex=r.x-q.x,ey=r.y-q.y;
-      const bend=Math.abs(Math.atan2(dx*ey-dy*ex,dx*ex+dy*ey));
-      if(bend>1e-4)radius=Math.min(radius,.5*(ds+Math.hypot(ex,ey))/bend);
+// Keep the cave stream independent of terrain profiles, weather and unit starts.
+function carveCaves(ground,heights,basins,pads,seed){
+  const random=seeded(seed^0x7a2b135d);
+  const occupied=[];
+  for(const side of [0,1]){
+    for(const chamber of [true,false]){
+      if(random()>(chamber?.74:.6))continue;
+      const radius=chamber?13+Math.floor(random()*9):4+Math.floor(random()*5);
+      const height=chamber?9+Math.floor(random()*6):3+Math.floor(random()*4);
+      for(let attempt=0;attempt<24;attempt++){
+        const centre=Math.floor(N*(side*.5+.07+random()*.36));
+        if(occupied.some(other=>Math.abs(centre-other.centre)<radius+other.radius+12))continue;
+        if(basins.some(b=>Math.abs(centre*C-b.x)<b.half+radius*C+36))continue;
+        const phase=random()*Math.PI*2;
+        const slices=[];
+        let roof=0;
+        for(let dx=-radius;dx<=radius;dx++){
+          const col=centre+dx,u=dx/radius;
+          const arch=Math.sqrt(1-u*u);
+          const ripple=Math.sin(phase+dx*.53)+.5*Math.sin(dx*1.3);
+          const ceiling=Math.round(height*.75*(1-arch)+ripple);
+          const floor=Math.round(height*(.75+.25*arch)+Math.sin(dx*.32-phase));
+          const cover=pads.some(p=>col*C>=p.lo&&col*C<=p.hi)?13:7;
+          roof=Math.max(roof,heights[col]/C+cover-ceiling);
+          slices.push({col,ceiling,floor:Math.max(ceiling+1,floor)});
+        }
+        roof+=Math.floor(random()*8);
+        if(slices.some(s=>roof+s.floor>M-5))continue;
+        // Short stepped arches respect the same unsupported spans as player cuts.
+        let run=0,last=-1,span=Infinity;
+        const stable=slices.every(({col,ceiling})=>{
+          if(ceiling!==last){run=0;span=Infinity;}
+          last=ceiling;
+          const mat=ground[(roof+ceiling-1)*N+col];
+          if(!natural(mat)||mat===SILT)return false;
+          span=Math.min(span,terrainTypes[mat].span);
+          return ++run<=span;
+        });
+        if(!stable)continue;
+        for(const {col,ceiling,floor} of slices){
+          for(let row=roof+ceiling;row<roof+floor;row++)ground[row*N+col]=0;
+        }
+        occupied.push({centre,radius});
+        break;
+      }
     }
   }
-  const maxHalfWidth=clamp(radius*.56,2,72);
-  const ref=Math.min(4,centre.length-1);
-  const rate=clamp(Math.hypot(far[ref].x-near[ref].x,far[ref].y-near[ref].y)/
-    (2*Math.max(1,distance[ref])),.06,.22);
-  const left=[],right=[];
-  let normal=null;
-  for(const [i,p] of centre.entries()){
-    const a=centre[Math.max(0,i-1)],b=centre[Math.min(centre.length-1,i+1)];
-    const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
-    let n=len>1e-6?{x:-dy/len,y:dx/len}:normal??{x:0,y:1};
-    if(normal&&n.x*normal.x+n.y*normal.y<0)n={x:-n.x,y:-n.y};
-    normal=n;
-    const width=-maxHalfWidth*Math.expm1(-distance[i]*rate/maxHalfWidth);
-    left.push({x:p.x+n.x*width,y:p.y+n.y*width});
-    right.push({x:p.x-n.x*width,y:p.y-n.y*width});
-  }
-  return [left,right];
 }
 export class Arena{
   constructor(seed, {water=true,squads=false,forest=true,starter=0,turnSeconds=DRIVE_SECONDS}={}){
@@ -146,17 +193,23 @@ export class Arena{
     this.structureFires=new Map();this.structureFireClock=0;this.caveIns=new Set();this.tunnelPosts=new Map();this.shelterLadders=[];this.climbDir=0;this.climbStop=0;
     this.evaporatorStock=[8,8];this.evaporators=[];
     this.shovelHeld=false;this.soilSpray=[];this.fillHeld=false;this.fillClock=0;this.fillMode=false;
+    this.engineSparks=[];this.enginePulses=[];
+    this.engineRandom=seeded(seed^0x38b9adc);
+    this.injuryRandom=seeded(seed^0x2c047de);
     this.chunks=[];this.dust=[];this.flashes=[];this.shots=[];this.smoke=[];this.wake=[];this.wreck=[];this.chips=[];this.splatter=[];
     this.water=new Water(N,M,C,this.ground);this.waterGroundRev=0;
     this.chipRandom=seeded(seed^0x5380c2);
     this.trackRandom=seeded(seed^0x3bc971);this.bubbles=[];
     this.fx=seeded(seed^0xacef1238);
     this.shotRandom=seeded(seed^0xe714592d);
+    this.gustRandom=seeded(seed^0x8a174b3);
+    this.gustTime=0;this.gustDuration=0;
     this.washRandom=seeded(seed^0xbe11c7);
+    this.leafRandom=seeded(seed^0x2716f63);this.leaves=[];this.leafClock=0;this.treeWind=0;
     this.treeRandom=seeded(seed^0x1726e91);this.trees=[];this.treeBins=[];this.treeFires=new Set();
     this.treeClock=0;this.treeGroundRev=0;
 
-    this.terrainRev=0;this.wind=this.nextWind();this.phase='aim';this.player=0;this.teamTurn=[0,0];this.ladderExitWalk=false;
+    this.erosionClock=0;this.terrainRev=0;this.wind=this.initialWind();this.phase='aim';this.player=0;this.teamTurn=[0,0];this.ladderExitWalk=false;
     const r=this.rand, a=r()*6.28,b=r()*6.28,d=r()*6.28;
     const spawns=[193+r()*120,W-157-r()*120];
     for(let x=0;x<N;x++){
@@ -241,12 +294,11 @@ export class Arena{
       // carry on instead of leaving Start Turn stuck on an unavailable unit.
       for(let i=0;i<4;i++){
         this.player=1-this.player;this.teamTurn[this.player]++;
-        this.wind=this.nextWind(this.wind);
         if(find(this.player)){this.phase='aim';return;}
       }
       this.phase='aim';return;
     }
-    this.player=1-this.player;this.wind=this.nextWind(this.wind);this.phase='aim';
+    this.player=1-this.player;this.phase='aim';
   }
   buildSquadMap(seed,water){
     const r=seeded(seed^0xd23fe6ab), snap=x=>Math.round(x/C)*C;
@@ -308,14 +360,14 @@ export class Arena{
     const padXs=[40,W-40];
     this.helipads=padXs.map((x,team)=>{
       const base=heights[x/C];
-      return {x,team,base,y:base-44};
+      return {x,team,base,y:base};
     });
     const pads=starts.flat().map(x=>({lo:x-15,hi:x+15,y:heights[x/C],feather:24}));
-    for(const {x,base} of this.helipads)pads.push({lo:x-24,hi:x+24,y:base,feather:14});
+    for(const {x,base} of this.helipads)pads.push({lo:x-24,hi:x+24,y:base,foundation:true,feather:14});
     for(const lot of lots){
       lot.lo=snap(lot.x-lot.w/2);
       lot.floor=heights[lot.x/C];
-      pads.push({lo:lot.lo-4,hi:lot.lo+lot.w+4,y:lot.floor,feather:18});
+      pads.push({lo:lot.lo-4,hi:lot.lo+lot.w+4,y:lot.floor,foundation:true,feather:18});
     }
     for(let col=0;col<N;col++){
       const x=col*C;
@@ -326,6 +378,24 @@ export class Arena{
       }
       const row=snap(h)/C;heights[col]=row*C;
       for(let y=0;y<M;y++)this.ground[y*N+col]=y>=row?1:0;
+    }
+    layStrata(this.ground,heights,this.mapProfile,water?basins:[],pads,bandAngle);
+    carveCaves(this.ground,heights,basins,pads,seed);
+    // Broken shelves occur below every profile. Unfilled gaps between rock
+    // fragments retain their original soil and act as permeable seams.
+    for(let col=0;col<N;col++){
+      const x=col*C;
+      const extent=Math.sin(x/63+bandAngle)+.65*Math.sin(x/119-bandAngle);
+      if(extent<-.08)continue;
+      const cover=36+8*Math.sin(x/41+bandAngle);
+      for(let row=Math.ceil((heights[col]+cover)/C);row<M-3;row++){
+        const i=row*N+col,mat=this.ground[i];
+        if(mat!==1&&mat!==CLAY)continue;
+        const y=row*C;
+        const shelf=(y+18*Math.sin(x/82+bandAngle)+8*Math.sin(x/24))%92;
+        const joint=Math.sin(x*.21+y*.26+Math.sin(y/12+x/33));
+        if(shelf<Math.min(23,11+extent*8)&&joint>-.66)this.ground[i]=ROCK;
+      }
     }
     if(water)for(const b of basins)this.water.pool((b.x-b.half)/C,(b.x+b.half)/C,b.level/C);
     const rect=(x,y,w,h,material)=>{
@@ -338,30 +408,8 @@ export class Arena{
       rect(x,deck+4,8,base-deck-4,4);
     }
     rect(left-20,deck,right-left+44,4,4);
-    for(const {lo:x,w,floor,kind} of lots){
-      const levels=kind==='tower'?3:kind==='hall'?2:1;
-      const storey=kind==='shed'?32:kind==='hall'?44:36;
-      const beam=(y,inset=0)=>rect(x+inset,y,w-2*inset,C,3);
-      for(let k=0;k<levels;k++){
-        const bottom=floor-k*storey,top=bottom-storey;
-        const inset=kind==='tower'&&k===2?8:0;
-        const post=k?inset:kind==='hall'?12:kind==='tower'?8:4;
-        const thickness=kind==='shed'?4:8;
-        beam(top,inset);
-        this.addShelterLadder({x:x+w/2,top,bottom});
-        rect(x+post,top+C,thickness,storey-C,2);
-        rect(x+w-post-thickness,top+C,thickness,storey-C-(k===0?24:0),2);
-      }
-    }
-    for(const {x,y,base,team} of this.helipads){
-      // One-storey service building. The roof pad rides on ordinary,
-      // destructible structure rather than being pinned in the air.
+    for(const {x,y,team} of this.helipads){
       rect(x-24,y,48,C,HELIPAD);
-      rect(x-24,y+C,48,C,3);
-      rect(x-20,y+2*C,8,base-y-2*C,2);
-      rect(x+12,y+2*C,8,Math.max(0,base-y-2*C-28),2);
-      rect(x-20,base-C,40,C,3);
-      this.addShelterLadder({x,top:y,bottom:base-C,roofMat:HELIPAD});
       starts[team].push(x);
     }
     return starts;
@@ -379,7 +427,7 @@ export class Arena{
           if(this.tanks.some(t=>Math.abs(t.x-x)<23)||this.trees.some(t=>Math.abs(t.x-x)<23))continue;
           if(this.water.at(x,y-6)>.28||[-14,-7,0,7,14].some(dx=>{
             const floor=this.surface(x+dx);
-            return this.material(x+dx,floor)!==1||Math.abs(floor-y)>13;
+            return !natural(this.material(x+dx,floor))||Math.abs(floor-y)>13;
           }))continue;
           this.addTree(x,y,41+r()*24);break;
         }
@@ -458,7 +506,43 @@ export class Arena{
       }
     }
   }
+  leafOffset(cell){
+    if(cell.wood||Math.abs(this.treeWind)<.1)return 0;
+    const {x,top}=cell.tree,time=this.floatTime??0,wind=this.treeWind;
+    return Math.round(wind*(.54+Math.sin(time*4+x*.037)*.29+Math.sin(time*7+cell.y*.27)*.2)*
+      (1-(cell.y-top)/48));
+  }
+  updateLeafDebris(dt){
+    this.treeWind+=(this.wind-this.treeWind)*Math.min(1,dt*4);
+    const wind=this.treeWind,strength=Math.max(0,Math.abs(wind)-2.5);
+    this.leafClock+=dt*strength;
+    if(this.leafClock>=.55){
+      this.leafClock-=.55;
+      const r=this.leafRandom;
+      for(const tree of this.trees){
+        if(tree.down||this.leaves.length>=144||r()>.29)continue;
+        const cell=tree.cells[1+Math.floor(r()*(tree.cells.length-1))];
+        if(!cell.hp||cell.burn)continue;
+        this.leaves.push({x:cell.x+cell.w/2+this.leafOffset(cell),y:cell.y+cell.h/2,
+          angle:r()*6,spin:2+r()*5,life:1.5+r()*2,tone:cell.tone,fallen:false});
+      }
+    }
+    this.leaves=this.leaves.filter(leaf=>{
+      leaf.life-=dt;
+      if(leaf.life<=0)return false;
+      if(leaf.fallen)return true;
+      leaf.angle+=leaf.spin*dt;
+      const x=leaf.x+(wind*5+Math.sin(leaf.angle)*10)*dt;
+      const y=leaf.y+(21+6*Math.cos(leaf.angle))*dt;
+      if(x<0||x>=W||y>=H)return false;
+      if(this.solid(x,y)||this.water.at(x,y)>.32){
+        leaf.fallen=true;leaf.life=Math.min(leaf.life,.8);
+      }else{leaf.x=x;leaf.y=y;}
+      return true;
+    });
+  }
   updateTrees(dt,rainAt){
+    this.updateLeafDebris(dt);
     if(this.treeGroundRev!==this.terrainRev){
       this.treeGroundRev=this.terrainRev;
       for(const t of this.trees)if(!t.down&&!this.solid(t.x,t.y+1))this.fellTree(t);
@@ -523,7 +607,15 @@ export class Arena{
     if(!t.hp)return;
     const hp=t.hp;t.hp=Math.max(0,t.hp-damage);
     if(!t.hp)this.breakUnit(t,x,y,effect);
-    else if(t.kind==='infantry'&&t.hp<hp)this.infantryHitSplash(t,x,y,hp-t.hp,effect);
+    else if(t.kind==='infantry'&&t.hp<hp){
+      this.infantryHitSplash(t,x,y,hp-t.hp,effect);
+      t.bleedClock=-.15;
+      if(effect==='rifle'){
+        const side=Math.sign(t.x-x)||-t.facing;
+        t.rifleLean=side*.24;
+        t.riflePush=clamp((t.riflePush??0)+side*19,-31,31);
+      }
+    }
     else if(t.kind==='tank')this.chipTank(t,x,hp-t.hp);
     else for(let j=0;j<4&&this.dust.length<420;j++)this.grit(t.x,t.y-8,(t.x-x)*2,-28);
   }
@@ -536,11 +628,22 @@ export class Arena{
       if(this.ground[y*N+Math.floor(x/C)])return y*C;
     return Infinity;
   }
-  nextWind(old=0){
-    let n=Math.round((this.rand()-.5)*14);
-    if(n===old)n=n===7?6:n+1;
-    return n;
+  initialWind(){
+    return Math.round((this.rand()-.5)*14)||1;
   }
+  updateWind(dt){
+    this.gustTime+=dt;
+    if(this.gustTime>=this.gustDuration){
+      this.gustFrom=this.wind;
+      const gust=this.gustRandom;
+      this.gustTo=(gust()-.5)*14;
+      this.gustDuration=1.1+gust()*3;
+      this.gustTime=0;
+    }
+    const progress=this.gustTime/this.gustDuration;
+    this.wind=this.gustFrom+(this.gustTo-this.gustFrom)*progress**2*(3-2*progress);
+  }
+  get firingWind(){return Math.round(this.wind*16)/16;}
   launch(t,angle=t.angle,power=t.power){
     const a=angle*Math.PI/180, dir=t.facing, vx=Math.cos(a)*dir,vy=-Math.sin(a);
     if(t.kind==='helicopter'){
@@ -592,39 +695,76 @@ export class Arena{
     const angle=t.angle*Math.PI/180,bomb=kind==='heliBomb';
     const lateralX=bomb?1:Math.sin(angle)*t.facing,lateralY=bomb?0:Math.cos(angle);
     const spread={rifle:.112,he:.108,split:.108,dig:.108,grenade:.15,rocket:.12,heliMissile:.12,heliBomb:.40}[kind]??.108;
-    const kick=spread*bias*Math.hypot(shot.vx,shot.vy);
+    const dispersion=bias*.4;
+    const kick=spread*dispersion*Math.hypot(shot.vx,shot.vy);
+    shot.wind=this.firingWind;
     shot.vx+=lateralX*kick;shot.vy+=lateralY*kick;
-    shot.swayX=lateralX*bias*(kind==='rifle'?58:36);
-    shot.swayY=lateralY*bias*(kind==='rifle'?58:36);
+    shot.swayX=lateralX*dispersion*(kind==='rifle'?58:36);
+    shot.swayY=lateralY*dispersion*(kind==='rifle'?58:36);
     return shot;
   }
   advanceShotVelocity(shot,dt,rifle=false){
     const light=shot.type==='rocket'||shot.type==='heliMissile';
     const gust=.65+.35*Math.cos(shot.age*13);
-    shot.vx+=(this.wind*(rifle?22:light?3.5:6)+(shot.swayX??0)*gust)*dt;
+    const windDrift=(shot.wind??this.firingWind)*(rifle?3.3:light?.525:.9);
+    shot.vx+=(windDrift+(shot.swayX??0)*gust)*dt;
     shot.vy+=(rifle?110:G*(light?.48:1))*dt;
     shot.vy+=(shot.swayY??0)*gust*dt;
   }
-  shotFan(t){
-    if(t.shell==='dynamite')return [];
-    if(t.shell==='flame')return [-.21,0,.21].map(offset=>{
-      const ray=this.flamePath(t,offset,FLAME_REACH);
-      return [{x:ray.x0,y:ray.y0},{x:ray.x,y:ray.y}];
-    });
-    const rifle=t.shell==='rifle',dt=1/120,steps=rifle?84:480;
-    const shots=[-1,0,1].map(bias=>this.withShotSpread(rifle?this.rifleRound(t):this.launch(t),t,bias));
-    const paths=shots.map(({x,y})=>[{x,y}]);
-    // For projectiles in free flight, positions vary linearly between the two
-    // edge trajectories. Terrain is painted over the cone, not used as a rangefinder.
+  bounceGrenade(s,ox,oy,x,y,mat,wet){
+    s.x=ox;s.y=oy;
+    const bounce=terrainTypes[mat]?.rebound??1;
+    if(wet){s.vx*=.62;s.vy*=.68;s.x=x;s.y=y+2;}
+    else if(this.solid(x,oy)&&!this.solid(ox,y)){s.vx*=-.53*bounce;s.vy*=.79;}
+    else {s.vy*=-.48*bounce;s.vx*=.79;if(Math.abs(s.vy)<12)s.vy=0;}
+  }
+  splitRound(s,offset){
+    return {...s,child:true,vx:s.vx+offset,vy:16+offset/66*8};
+  }
+  aimTrace(t,bias=0,wind=this.firingWind,splitOffset=0,keepPath=true){
+    const rifle=t.shell==='rifle',grenade=t.shell==='grenade',dt=1/120;
+    const s=this.withShotSpread(rifle?this.rifleRound(t):this.launch(t),t,bias);
+    s.wind=wind;
+    const path=[],bounces=[];
+    const point=()=>({x:s.x,y:s.y});
+    if(keepPath)path.push(point());
+    const finish=impact=>{
+      if(keepPath&&impact)path.push(impact);
+      return {path,bounces,impact};
+    };
+    const steps=rifle?84:grenade?300:1080;
     for(let step=1;step<=steps;step++){
-      for(const [i,s] of shots.entries()){
-        s.age+=dt;this.advanceShotVelocity(s,dt,rifle);
+      const ox=s.x,oy=s.y,oldVy=s.vy;
+      s.age+=dt;
+      if(rifle){
+        const hit=this.traceRifleStep(s,dt);
+        if(hit)return finish(hit.x>=0&&hit.x<W&&hit.y>=0&&hit.y<H?{x:hit.x,y:hit.y}:null);
+      }else{
+        this.advanceShotVelocity(s,dt);
         s.x+=s.vx*dt;s.y+=s.vy*dt;
-        if(step%3===0||step===steps)paths[i].push({x:s.x,y:s.y});
+        if(s.x< -40||s.x>W+40||s.y>H+30)return finish(null);
+        const slices=Math.max(1,Math.ceil(Math.hypot(s.x-ox,s.y-oy)/2));
+        for(let k=1;k<=slices;k++){
+          const x=ox+(s.x-ox)*k/slices,y=oy+(s.y-oy)*k/slices;
+          const mat=this.material(x,y),wet=this.water.at(x,y)>.40;
+          if(mat===6&&!grenade)continue;
+          const unit=!mat&&(!wet||grenade)?this.hitUnit(x,y,s):null;
+          const device=!mat&&!grenade&&this.evaporatorAt(x,y);
+          if(!mat&&!wet&&!unit&&!device)continue;
+          if(!grenade||unit?.kind==='infantry')return finish({x,y});
+          if(step===steps)return finish({x:ox,y:oy});
+          if(keepPath&&Math.abs(s.vy)>36){
+            bounces.push({x,y});
+            path.push({x:ox,y:oy});
+          }
+          this.bounceGrenade(s,ox,oy,x,y,mat,wet);
+          break;
+        }
+        if(t.shell==='split'&&!s.child&&oldVy<0&&s.vy>=0)Object.assign(s,this.splitRound(s,splitOffset));
       }
-      if(shots.every(s=>s.y>H||s.x<0||s.x>W))break;
+      if(keepPath&&step%3===0)path.push(point());
     }
-    return paths;
+    return finish(grenade?point():null);
   }
   flamePath(t,spread=0,length=FLAME_REACH){
     const a=t.angle*Math.PI/180+spread,dx=Math.cos(a)*t.facing,dy=-Math.sin(a);
@@ -659,7 +799,7 @@ export class Arena{
       const e=this.evaporatorAt(f.x,f.y);if(e)this.destroyEvaporator(e);
       if(f.tree)this.lightTree(f.tree);
       if(structureFuel(f.mat))this.lightStructure(this.fireCell(Math.floor(f.x/C),Math.floor(f.y/C)));
-      else if(f.mat===1||f.mat===5)this.ignite(f.x,f.y,false);
+      else if(natural(f.mat)||f.mat===5)this.ignite(f.x,f.y,false);
       this.plume(f.x,f.y,2,8,true);
     }
     this.flames.length=live;
@@ -969,8 +1109,8 @@ export class Arena{
       const p=this.dust.at(-1);p.material=mat;p.size=2;p.life=.28;
     }
     if(row>=M-2)return false;
-    // Soil and loose rubble flake away; framing and masonry take repeat hits.
-    if(hits<(mat===1||mat===5?1:mat===2?3:2)){
+    const resistance=terrainTypes[mat]?.chips??(mat===2?3:mat===5?1:2);
+    if(hits<resistance){
       this.surfaceWear.set(k,{hits,mat});return false;
     }
     this.surfaceWear.delete(k);
@@ -1153,11 +1293,12 @@ export class Arena{
     x=Math.floor(x/C)*C+2;
     this.shelterLadders.push({x,top,bottom,roofMat});
   }
-  shaftLadderPlan(t=this.activeUnit){
+  shaftLadderPlan(t=this.activeUnit,dir=0){
     if(this.phase!=='drive'||t.kind!=='infantry'||!t.hp||t.carriedBy!=null||
        this.infantryStunned(t)||!this.buildMode||this.strikeMode||t.swimming||(t.air&&!t.ladder)||this.driveTime<1)
       return null;
     const x=t.ladder?.shaft?t.ladder.x:Math.floor(t.x/C)*C+2,feet=t.y+t.foot;
+    if(dir)return this.directionalLadder(t,x,feet,dir);
     const open=y=>[-3,0,3].every(dx=>!this.solid(x+dx,y));
     const middle=Math.floor((feet-3)/C)*C+2;
     if(!open(middle))return null;
@@ -1184,10 +1325,38 @@ export class Arena{
     if(similar.some(l=>l.top<=top&&l.bottom>=bottom))return null;
     return {x,top,bottom,anchors,shaft:true,similar};
   }
-  placeShaftLadder(){
-    const plan=this.shaftLadderPlan();
+  directionalLadder(t,x,feet,dir){
+    if(x<10||x>W-10)return null;
+    const existing=this.shelterLadders.find(l=>l.shaft&&l.x===x&&
+      feet>=l.top-2&&feet<=l.bottom+2&&this.ladderIntact(l));
+    const end=existing?(dir<0?existing.top:existing.bottom):Math.round(feet/C)*C;
+    if(Math.abs(feet-end)>10)return null;
+    const anchors=existing?[]:[-7,0,7].filter(dx=>(dir<0||dx)&&this.solid(x+dx,end+1))
+      .map(dx=>[x+dx,end+1]);
+    if(!existing&&!anchors.length)return null;
+    const cells=[];
+    let limit=end;
+    ladder: for(let step=0;step<40;step+=C){
+      const y=dir<0?end-step-C:end+step;
+      if(y<24||y>=H-2*C)break;
+      const row=[];
+      for(const dx of [-C,0,C]){
+        const px=x+dx,i=y/C*N+Math.floor(px/C),mat=this.ground[i];
+        if(dir<0){
+          if(mat||this.solid(px,y-20))break ladder;
+        }else if((mat&&(!natural(mat)||mat===ROCK))||this.soilOccupied(px,y+2))break ladder;
+        if(mat)row.push(i);
+      }
+      cells.push(...row);limit+=dir*C;
+    }
+    if(Math.abs(limit-end)<16)return null;
+    return {x,top:Math.min(end,limit),bottom:Math.max(end,limit),anchors,shaft:true,similar:existing?[existing]:[],cells};
+  }
+  placeShaftLadder(dir=0){
+    const t=this.activeUnit,plan=this.shaftLadderPlan(t,dir);
     if(!plan)return false;
-    const {similar,...l}=plan;
+    const {similar,cells=[],...l}=plan;
+    for(const i of cells)this.removeDugTile(i);
     for(const prev of similar){
       l.top=Math.min(l.top,prev.top);l.bottom=Math.max(l.bottom,prev.bottom);
       l.anchors.push(...prev.anchors);
@@ -1195,6 +1364,10 @@ export class Arena{
     }
     this.shelterLadders=this.shelterLadders.filter(prev=>!similar.includes(prev));
     this.shelterLadders.push(l);
+    if(cells.length){
+      t.x=l.x;t.ladder=l;t.vy=0;t.air=false;
+      this.detach();
+    }
     this.resetLadderExcavation();
     this.terrainRev++;this.driveTime-=1;
     return true;
@@ -1468,13 +1641,13 @@ export class Arena{
     const walls=[left,left+C,right-2*C,right-C];
     const from=Math.max(0,t.y-144);
     const bases=walls.map(x=>this.surface(x+2,from));
-    const groundStorey=bases.every((y,j)=>this.material(walls[j]+2,y+1)===1);
+    const groundStorey=bases.every((y,j)=>natural(this.material(walls[j]+2,y+1)));
     let floor=Math.min(...bases);
     if(groundStorey){
       // Raise the roof over any ridge inside the footprint, without levelling the soil.
       for(let x=left;x<right;x+=C){
         const y=this.surface(x+2,from);
-        if(this.material(x+2,y+1)===1)floor=Math.min(floor,y);
+        if(natural(this.material(x+2,y+1)))floor=Math.min(floor,y);
       }
     }
     const roof=floor-height,bottom=Math.max(...bases);
@@ -1631,9 +1804,10 @@ export class Arena{
       const supported=grades.filter(Number.isFinite);
       grade=supported.length?supported.reduce((a,b)=>a+b,0)/supported.length:0;
       // Low gearing: a heavy start, then steady pull even when the nose climbs.
-      const speed=clamp(99+dir*grade*1.24,63,110);
+      const power=1-.4*tankPowerLoss(t)-.48*(t.engineStumble??0);
+      const speed=clamp(99+dir*grade*1.24,63,110)*power;
       const wet=this.water.at(t.x,t.y+3)>.23;
-      const target=dir*speed*(wet?.52:1);
+      const target=dir*speed*(wet?.52:this.groundGrip(t));
       const change=(dir?(dir*this.driveVx<0?520:320):490)*dt;
       this.driveVx+=clamp(target-this.driveVx,-change,change);
     }
@@ -1659,8 +1833,17 @@ export class Arena{
     if(nx!==t.x)t.facing=Math.sign(nx-t.x);
     t.x=nx;this.water.track(nx,t.y+3,vx);
   }
+  groundGrip(t){
+    const y=this.surface(t.x,t.y+t.foot-4);
+    const i=Math.floor(y/C)*N+Math.floor(t.x/C);
+    const mat=this.ground[i],grip=terrainTypes[mat]?.grip??1;
+    if(mat!==SILT&&mat!==CLAY)return grip;
+    const wet=this.water.contacts.get(i)?.wet??0;
+    return grip-wet*(mat===SILT?.32:.15);
+  }
   walk(t,dt){
     const dir=this.driveDir,wet=this.water.at(t.x,t.y-5)>.3;
+    this.digCell=-1;
     t.digging=false;t.digPitch=0;
     if(this.fillHeld){
       if(this.canFill(t)){
@@ -1686,7 +1869,9 @@ export class Arena{
     }else this.trenchClock=0;
     const w=this.water;
     const drift=t.swimming&&this.phase==='drive'?clamp(w.sample(w.u,t.x/w.scale,(H-(t.waterline+10))/w.scale,0)*w.scale*.38,-18,18):0;
-    const target=t.hopping?(dir?dir*110:this.driveVx):dir*(t.swimming?64:wet?56:104)*(t.air?.63:1)+drift;
+    const stride=t.air?1:1-.46*infantryLimp(t);
+    const speed=t.swimming?64:(wet?56:104*this.groundGrip(t))*stride;
+    const target=t.hopping?(dir?dir*110:this.driveVx):dir*speed*(t.air?.63:1)+drift;
     const accel=(t.hopping?360:620)*dt;
     this.driveVx+=clamp(target-this.driveVx,-accel,accel);
     if(Math.abs(this.driveVx)<.01){this.driveVx=0;return;}
@@ -1725,7 +1910,7 @@ export class Arena{
     for(const [col,i] of roofs){
       const roof=i-N,mat=this.ground[roof];
       // Replace the solid underside without reducing the usable headroom.
-      if(mat!==TIMBER&&(mat!==1||this.ground[roof-N]!==1))continue;
+      if(mat!==TIMBER&&(mat===ROCK||!natural(mat)||!natural(this.ground[roof-N])))continue;
       let foot=i;
       while(foot<i+N*14&&this.ground[foot]===0)foot+=N;
       const rows=(foot-i)/N;
@@ -1735,8 +1920,9 @@ export class Arena{
       const existing=this.tunnelPosts.get(roof);
       if(existing){existing.foot=foot;existing.bottom=Math.floor(foot/N)*C;continue;}
       const x=col*C+2,top=Math.floor(i/N)*C,bottom=Math.floor(foot/N)*C;
+      const spacing=Math.min(6,Math.max(2,(terrainTypes[this.ground[roof-N]]?.span??7)-3));
       const close=[...this.tunnelPosts.values()].some(p=>this.ground[p.roof]===TIMBER&&
-        Math.abs(p.x-x)<C*4&&Math.abs(p.top-top)<=C*3);
+        Math.abs(p.x-x)<C*spacing&&Math.abs(p.top-top)<=C*3);
       if(!close)this.tunnelPosts.set(roof,{roof,foot,x,top,bottom});
     }
   }
@@ -1749,7 +1935,7 @@ export class Arena{
       let lip=y-C;
       // A bounded layer of loose ceiling drops into this section of the passage.
       for(let j=i-N;j>=Math.max(N,i-6*N);j-=N){
-        if(this.ground[j]!==1&&this.ground[j]!==5)break;
+        if(!loose(this.ground[j]))break;
         this.ground[j]=0;this.surfaceWear.delete(j);
         cells.push([x,lip,5]);lip-=C;
       }
@@ -1757,6 +1943,19 @@ export class Arena{
     }
     this.caveIns.clear();
     if(changed){this.terrainRev++;this.detach();}
+  }
+  cutTime(cut,seconds){
+    let resistance=0;
+    for(const i of cut){
+      const mat=this.ground[i];
+      if(crushable(mat))return seconds+.10;
+      const time=terrainTypes[mat]?.dig??1;
+      if(time>resistance){
+        resistance=time;
+        this.digCell=i;
+      }
+    }
+    return seconds*resistance;
   }
   cutDiagonal(t,dir,pitch,dt,wet){
     const stride=C*2,x=t.x+dir*stride,oldFloor=Math.round((t.y+t.foot)/C)*C;
@@ -1775,7 +1974,7 @@ export class Arena{
       const bottom=Math.min(M-3,Math.floor((floor-1)/C));
       for(let row=top;row<=bottom;row++){
         const i=row*N+col,mat=this.ground[i];
-        if(mat&&!diggable(mat))return false;
+        if(mat&&!diggable(mat)){this.digCell=i;return false;}
         if(mat)cut.push(i);
       }
     }
@@ -1785,7 +1984,7 @@ export class Arena{
     this.driveVx=0;t.digging=true;t.facing=dir;t.digPitch=pitch;
     t.digSwing=(t.digSwing??0)+dt*20;
     this.diagClock+=dt;
-    if(this.diagClock<(wet?.30:.19)+(cut.some(i=>crushable(this.ground[i]))?.10:0))return true;
+    if(this.diagClock<this.cutTime(cut,wet?.30:.19))return true;
     this.diagClock=0;this.digGrade=null;
     for(const i of cut){
       const mat=this.ground[i];this.removeDugTile(i);
@@ -1811,14 +2010,14 @@ export class Arena{
     const cut=[];
     for(let col=left;col<=right;col++)for(let row=top;row<=bottom;row++){
       const i=row*N+col,mat=this.ground[i];
-      if(mat&&!diggable(mat))return false;
+      if(mat&&!diggable(mat)){this.digCell=i;return false;}
       if(mat)cut.push(i);
     }
     if(!cut.length)return false;
     t.digging=true;if(dir)t.facing=dir;
     t.digSwing=(t.digSwing??0)+dt*20;this.driveVx=0;
     this.trenchClock+=dt;
-    if(this.trenchClock<(wet?.25:down?.24:.12)+(cut.some(i=>crushable(this.ground[i]))?.10:0))return true;
+    if(this.trenchClock<this.cutTime(cut,wet?.25:down?.24:.12))return true;
     this.trenchClock=0;this.digGrade=grade;
     const r=this.trackRandom;
     for(const i of cut){
@@ -1837,24 +2036,21 @@ export class Arena{
     const col=Math.floor(front/C),top=Math.max(1,Math.floor((t.y-20)/C));
     const bottom=Math.min(M-3,Math.floor((t.y-1)/C));
     if(col<1||col>=N-1||bottom<top){this.tunnel=null;return;}
-    // Cut a standing-height slice. Building material takes longer than earth.
-    let masonry=false;
+    const cut=[];
     for(let row=top;row<=bottom;row++){
       const mat=this.ground[row*N+col];
-      if(mat&&!diggable(mat)){this.tunnel=null;return;}
-      masonry||=crushable(mat);
+      if(mat&&!diggable(mat)){this.digCell=row*N+col;this.tunnel=null;return;}
+      if(mat)cut.push(row*N+col);
     }
     const job=this.tunnel?.col===col&&this.tunnel.dir===dir?this.tunnel:{col,dir,time:0};
     this.tunnel=job;t.digging=true;t.facing=dir;
     t.digSwing=(t.digSwing??0)+dt*20;
     job.time+=dt;
-    if(job.time<(wet?.23:.14)+(masonry?.10:0))return;
-    const cut=[];
+    if(job.time<this.cutTime(cut,wet?.23:.14))return;
     const r=this.trackRandom;
-    for(let row=top;row<=bottom;row++){
-      const i=row*N+col,mat=this.ground[i];
-      if(!mat)continue;
-      this.removeDugTile(i);cut.push(i);
+    for(const i of cut){
+      const row=Math.floor(i/N),mat=this.ground[i];
+      this.removeDugTile(i);
       if(this.dust.length<430){
         const px=dir>0?col*C-.6:(col+1)*C+.6;
         this.grit(px,row*C+2,-dir*(22+r()*37),-14-r()*42);
@@ -1888,7 +2084,7 @@ export class Arena{
   }
   grindTrack(t,dir,straining,dt){
     const r=this.trackRandom,tx=t.x+dir*(straining?13:-9),roof=t.y+6;
-    this.trackBite+=dt;this.trackDust+=dt;
+    this.trackBite=Math.min(1.1,this.trackBite+dt);this.trackDust+=dt;
     if(this.trackDust>=(straining?.057:.17)){
       this.trackDust=0;
       const base=this.surface(tx,t.y-8);
@@ -1901,13 +2097,14 @@ export class Arena{
     }
     // Tracks can scrape one exposed cell per bite. Never hollow out buried
     // terrain or remove the bottom boundary.
-    if(this.trackBite<(straining?.13:.68))return;
-    this.trackBite=0;
+    const interval=straining?.13:.68;
     const col=Math.floor(tx/C),start=Math.floor((t.y+(straining?-6:4))/C);
     if(col<1||col>=N-1)return;
     for(let j=Math.max(1,start);j<=Math.min(M-3,start+(straining?4:2));j++){
       const i=j*N+col;
-      if((this.ground[i]!==1&&this.ground[i]!==5)||(this.ground[i-N]&&(!straining||this.ground[i-dir])))continue;
+      if(!loose(this.ground[i])||(this.ground[i-N]&&(!straining||this.ground[i-dir])))continue;
+      if(this.trackBite<interval*(terrainTypes[this.ground[i]]?.dig??1))return;
+      this.trackBite=0;
       this.ground[i]=0;this.terrainRev++;
       if(straining&&this.ground[i+N]&&this.ground[i-N])this.detach();
       break;
@@ -1995,21 +2192,27 @@ export class Arena{
     const chargeTouchesHull=type==='dynamite'&&!this.solid(x,y);
     const dryShell=!secondary&&tankShells.has(type)&&this.water.at(x,y)<=.4;
     let removed=0;
-    const rr=rad*rad;
+    const extent=rad*maxImpact;
     let struckBuilding=false;
-    for(let j=Math.max(0,Math.floor((y-rad)/C));j<=Math.min(M-1,Math.floor((y+depth)/C));j++){
-      for(let i=Math.max(0,Math.floor((x-rad)/C));i<=Math.min(N-1,Math.floor((x+rad)/C));i++){
+    for(let j=Math.max(0,Math.floor((y-extent)/C));j<=Math.min(M-1,Math.floor((y+(shaft?depth:extent))/C));j++){
+      for(let i=Math.max(0,Math.floor((x-extent)/C));i<=Math.min(N-1,Math.floor((x+extent)/C));i++){
+        const material=this.ground[j*N+i];
+        if(!material)continue;
         const cx=i*C+2,cy=j*C+2,dx=cx-x,dy=cy-y;
-        // Arcade terrain stencil: a narrow slot with a rounded bottom.
-        const inside=shaft?dy>=-2&&Math.abs(dx)<rad*(.56+.44*Math.sin(Math.PI*clamp(dy/depth,0,1)))*
-          Math.sqrt(1-(Math.max(0,dy-depth*.78)/(depth*.22))**2):dx*dx+dy*dy<=rr;
-        if(!inside||!this.ground[j*N+i])continue;
-        const material=this.ground[j*N+i];removed++;
+        // Material changes only the cut into the landscape.
+        const scale=terrainTypes[material]?.impact??1;
+        if(shaft){
+          const fraction=dy/(depth*Math.min(1,scale));
+          if(dy< -2||fraction>1)continue;
+          const width=rad*scale*(.56+.44*Math.sin(Math.PI*Math.max(0,fraction)));
+          if(Math.abs(dx)>=width*Math.sqrt(1-(Math.max(0,fraction-.78)/.22)**2))continue;
+        }else if(dx*dx+dy*dy>(rad*scale)**2)continue;
+        removed++;
         if(material===2||structureFuel(material))struckBuilding=true;
         if(material===TIMBER)this.caveIns.add(j*N+i);
         this.structureFires.delete(j*N+i);
         this.surfaceWear.delete(j*N+i);this.ground[j*N+i]=0;
-        if(this.dust.length<430&&this.rand()<(material>1?.58:.24)){
+        if(this.dust.length<430&&this.rand()<(natural(material)?.24:.58)){
           this.grit(cx,cy,dx*3,dy*2-45);
           if(material>1)this.dust.at(-1).material=material;
         }
@@ -2130,6 +2333,25 @@ export class Arena{
       });
     }
   }
+  updateInfantryInjury(t,dt){
+    if(t.rifleLean)t.rifleLean*=Math.exp(-14*dt);
+    if(Math.abs(t.riflePush??0)>.15){
+      const x=clamp(t.x+t.riflePush*dt,4,W-4),front=x+Math.sign(t.riflePush)*4;
+      const blocked=[-17,-10,-4,0].some(dy=>this.solid(front,t.y+dy));
+      if(t.air||t.swimming||t.carriedBy!=null||t.ladder||blocked)t.riflePush=0;
+      else{t.x=x;t.riflePush*=Math.exp(-21*dt);}
+    }
+    const injury=clamp(1-t.hp/60,0,1);
+    if(injury<.32||t.submerged)return;
+    t.bleedClock=(t.bleedClock??0)+dt;
+    const interval=1.05-injury*.72;
+    if(t.bleedClock<interval)return;
+    t.bleedClock-=interval;
+    if(this.splatter.length>=300)return;
+    const r=this.injuryRandom,prone=this.infantryProne(t);
+    this.splatter.push({x:t.x+(r()-.5)*5,y:t.y-(prone?3:9),vx:(r()-.5)*18,vy:-r()*8,
+      life:.75+r()*.4,size:injury>.7?2:1,chunk:false,colour:injury>.7?'#e15462':'#c43858'});
+  }
   tickSplatter(dt){
     for(const p of this.splatter){
       p.life-=dt;
@@ -2148,11 +2370,17 @@ export class Arena{
   breakUnit(t,x=t.x,y=t.y,effect=null){
     if(t.broken)return;
     t.broken=true;
+    if(t.kind==='infantry'){
+      this.settleBlast(t);
+      t.dazed=0;t.dazedThrough=null;t.ladder=null;t.vy=0;
+      t.rifleLean=t.riflePush=0;
+    }
     if(t.rope)this.releaseRope(t);
     if(t.carriedBy!=null){const h=this.tanks[t.carriedBy];if(h)this.releaseRope(h);}
     if(t.y>=H+8||t.x<0||t.x>=W)return;
     const r=this.fx,inf=t.kind==='infantry',team=t.i?'#e97f9d':'#62c9bb';
     if(inf&&effect)this.infantrySplash(t,x,y,effect);
+    if(inf)t.dropVx=null;
     if(inf&&effect==='blast')this.plume(t.x,t.y-8,7,14);
     const push=clamp((t.x-x)*1.8,-48,48),lift=y>t.y?9:0;
     const emit=(part,ox,oy,w,h,colour,spread,kick,angle=0)=>{
@@ -2195,6 +2423,48 @@ export class Arena{
     for(let i=0;i<5;i++)emit('wheel',-8+i*4,3,5,5,'#9dafb4',180,104);
     for(let i=0;i<7;i++)emit('shard',(r()-.5)*17,-3-r()*7,2+r()*3,2+r()*2,
       i%3===0?'#c7c5a3':team,255,160,r()*Math.PI);
+  }
+  updateTankEngines(dt){
+    const particles=this.engineSparks,r=this.engineRandom;
+    this.enginePulses.length=0;
+    for(const t of this.tanks){
+      if(t.kind!=='tank')continue;
+      const moving=t===this.activeUnit&&Math.abs(this.driveVx)>5&&
+        (this.phase==='drive'||this.phase==='rollout')&&!t.air;
+      const damage=clamp(1-t.hp/100,0,1);
+      const running=t.hp>0&&!t.broken&&!t.submerged&&t.carriedBy==null&&(moving||damage>.25);
+      if(!running){t.engineClock=0;t.engineShake=0;t.engineExhaust=0;t.engineStumble=0;continue;}
+      t.engineClock=(t.engineClock??0)+dt;
+      t.engineShake=(t.engineShake??0)*Math.exp(-dt*17);
+      t.engineExhaust=(t.engineExhaust??0)*Math.exp(-dt*8);
+      t.engineStumble=(t.engineStumble??0)*Math.exp(-dt*13);
+      const interval=Math.max(.11,.54-damage*.34-(moving?.07:0));
+      if(t.engineClock<interval)continue;
+      t.engineClock-=interval;
+      t.engineShake=(moving?.35:.13)+damage*1.5;
+      t.engineStumble=moving&&this.driveDir?tankPowerLoss(t):0;
+      this.enginePulses.push({x:t.x,damage,moving});
+      const x=t.x-t.facing*10,y=(t.rideY??t.y)-7;
+      t.engineExhaust=Math.max(0,(damage-.25)/.75);
+      if(damage>.46&&r()<damage&&particles.length<154){
+        const count=damage>.74?5:2;
+        for(let i=0;i<count;i++){
+          const life=.16+r()*.29;
+          particles.push({x,y:y+4,vx:-t.facing*(17+r()*47),vy:-20-r()*42,
+            life,max:life});
+        }
+      }
+    }
+    let live=0;
+    for(const p of particles){
+      p.life-=dt;
+      if(p.life<=0)continue;
+      p.vy+=G*dt;
+      p.x+=p.vx*dt;p.y+=p.vy*dt;
+      if(p.x<0||p.x>=W||p.y>=H||this.solid(p.x,p.y)||this.water.at(p.x,p.y)>.42)continue;
+      particles[live++]=p;
+    }
+    particles.length=live;
   }
   updateEffects(dt){
     for(const p of this.smoke){
@@ -2243,7 +2513,68 @@ export class Arena{
     const r=this.rand;
     this.dust.push({x,y,vx:vx+(r()-.5)*124,vy:vy-r()*86,life:.48+r()*1.04,size:r()<.7?2:4});
   }
+  erodeBanks(){
+    let changed=false;
+    const g=this.ground;
+    for(const [i,patch] of this.water.contacts){
+      const mat=g[i];
+      if(mat!==patch.mat||!natural(mat)||patch.wear<1||g[i-N]||i>=g.length-2*N)continue;
+      patch.wear=0;
+      // Wash loose material down an exposed step. Leave flat beds intact.
+      const col=i%N;
+      if(col===0||col===N-1)continue;
+      const drop=dir=>{
+        let j=i+dir;
+        if(g[j])return 0;
+        while(j<g.length-N&&!g[j+N])j+=N;
+        return (j-i-dir)/N;
+      };
+      const left=drop(-1),right=drop(1),rows=Math.max(left,right);
+      if(rows<2)continue;
+      const dest=i+(left>right?-1:1)+rows*N;
+      if(dest>=g.length-N||this.soilOccupied(dest%N*C+2,Math.floor(dest/N)*C+2))continue;
+      g[i]=0;
+      g[dest]=mat===TURF?TOPSOIL:mat;
+      this.surfaceWear.delete(i);
+      changed=true;
+    }
+    if(changed)this.terrainRev++;
+    if(changed||this.water.weakened)this.detach();
+    this.water.weakened=false;
+  }
+  dropOverhangs(){
+    // Scan the undersides of cuts. Solid pillars and shoring split the span.
+    const g=this.ground;
+    for(let row=M-2;row>0;row--){
+      const end=(row+1)*N;
+      let i=row*N;
+      while(i<end){
+        if(!natural(g[i])||g[i+N]){i++;continue;}
+        const start=i;
+        while(i<end&&natural(g[i])&&!g[i+N])i++;
+        const left=start>row*N&&g[start-1],right=i<end&&g[i];
+        if(!left&&!right)continue; // Free slabs use the connected-component pass.
+        for(let k=start;k<i;k++){
+          const reach=Math.min(left?k-start+1:Infinity,right?i-k:Infinity);
+          const cells=[],x=(k%N)*C;
+          for(let j=k;j>=0&&natural(g[j]);j-=N){
+            const mat=g[j],wet=this.water.contacts.get(j)?.wet??0;
+            const span=terrainTypes[mat].span;
+            const strength=mat===SILT&&wet>.5?1:span;
+            if(reach<=strength)break;
+            cells.push([x,Math.floor(j/N)*C,mat===TURF?TOPSOIL:mat]);
+            g[j]=0;this.surfaceWear.delete(j);
+          }
+          if(cells.length){
+            this.chunks.push({cells,floor:[[x,row*C]],dy:0,vy:0,caveIn:true});
+            this.terrainRev++;
+          }
+        }
+      }
+    }
+  }
   detach(){
+    this.dropOverhangs();
     const seen=new Uint8Array(N*M),q=new Int32Array(N*M);
     const g=this.ground,braces=new Map();
     // These links only transmit structural support. They are not terrain,
@@ -2291,6 +2622,7 @@ export class Arena{
   step(dt,rainAt=()=>0){
     if(this.phase==='over')return;
     this.floatTime=(this.floatTime??0)+dt;
+    this.updateWind(dt);
     this.updateEffects(dt);
     if(this.soilSpray.length)this.settleSoil(dt);
     if(this.craterEmbers.length)this.coolCraters(dt,rainAt);
@@ -2351,19 +2683,16 @@ export class Arena{
           }
           if(grenade){
             if(directHit?.kind==='infantry'){this.blast(x,y,'grenade',false,directHit);return [];}
-            if(s.age>=2.5){this.blast(ox,oy,'grenade');return [];}
-            s.x=ox;s.y=oy;
-            if(wet){s.vx*=.62;s.vy*=.68;s.x=x;s.y=y+2;}
-            else if(this.solid(x,oy)&&!this.solid(ox,y)){s.vx*=-.53;s.vy*=.79;}
-            else {s.vy*=-.48;s.vx*=.79;if(Math.abs(s.vy)<12)s.vy=0;}
+            if(s.age>=2.5-1e-8){this.blast(ox,oy,'grenade');return [];}
+            this.bounceGrenade(s,ox,oy,x,y,mat,wet);
             return [s];
           }
           this.blast(x,y,s.type,false,directHit);return [];
         }
       }
-      if(grenade&&s.age>=2.5){this.blast(s.x,s.y,'grenade');return [];}
+      if(grenade&&s.age>=2.5-1e-8){this.blast(s.x,s.y,'grenade');return [];}
       if(s.type==='split'&&!s.child&&oldVy<0&&s.vy>=0)
-        return [-66,0,66].map((v,i)=>({...s,child:true,vx:s.vx+v,vy:8+i*8}));
+        return [-66,0,66].map(offset=>this.splitRound(s,offset));
       return [s];
     });
     if(this.charge){
@@ -2384,7 +2713,7 @@ export class Arena{
           const offset=Math.floor(p.dy/C);
           for(const [cx,cy,mat] of p.cells){
             const row=cy/C+offset,col=cx/C;
-            if(mat>1){
+            if(!natural(mat)){
               if(mat!==6&&row>=0&&row<M){
                 let dest=row;
                 while(dest+1<M&&!this.ground[(dest+1)*N+col])dest++;
@@ -2393,7 +2722,7 @@ export class Arena{
               }
               if(this.dust.length<310&&this.rand()<.26){this.grit(cx,cy+p.dy,0,-32);this.dust.at(-1).material=mat;}
             }else{
-              if(row>=0&&row<M)this.ground[row*N+col]=1;
+              if(row>=0&&row<M)this.ground[row*N+col]=mat;
               if(this.dust.length<310&&this.rand()<.14)this.grit(cx,cy+p.dy,0,-20);
             }
           }
@@ -2427,6 +2756,7 @@ export class Arena{
       if(t.kind==='helicopter'){this.rotorWash(t,dt);continue;}
       if(t.hp<=0)continue;
       if(t.dazed>0)t.dazed=Math.max(0,t.dazed-dt);
+      if(t.kind==='infantry')this.updateInfantryInjury(t,dt);
       if(t.carriedBy!=null)continue;
       if(t.ladder){
         if(!t.blastAir&&this.ladderIntact(t.ladder)){
@@ -2516,6 +2846,12 @@ export class Arena{
       if(Math.abs(t.y-oldY)+Math.abs(t.x-oldX)>.035)shifting=true;
     }
     for(const t of this.tanks)if(!t.hp)this.breakUnit(t);
+    this.updateTankEngines(dt);
+    this.erosionClock+=dt;
+    if(this.erosionClock>=.5){
+      this.erosionClock-=.5;
+      this.erodeBanks();
+    }
     if(this.waterGroundRev!==this.terrainRev){this.water.terrainChanged();this.waterGroundRev=this.terrainRev;}
     if(this.evaporators.length)this.runEvaporators(dt);
     this.water.update(dt);

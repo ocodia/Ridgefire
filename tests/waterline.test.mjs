@@ -80,3 +80,25 @@ test('the widescreen battlefield adds horizontal cells without stretching the li
   assert.equal(N*C,2880);assert.equal(H,512);assert.equal(w.scale,6);
   assert.ok(a.tanks[1].x-a.tanks[0].x>700);
 });
+
+test('water runs around a narrow masonry post, while wider walls retain it',()=>{
+  for(const width of [8,24]){
+    const a=new Arena(42,{water:false}),w=a.water;
+    a.ground.fill(0);
+    a.ground.fill(1,100*N);
+    for(let col=124;col<142;col++){
+      for(let row=82+col-124;row<100;row++)a.ground[row*N+col]=1;
+    }
+    for(let row=80;row<100;row++){
+      a.ground.fill(2,row*N+150,row*N+150+width/C);
+    }
+    w.pool(132,149,89);
+    w.finish();
+    const count=w.count;
+    ticks(a,2);
+    const farSide=w.pos.filter((x,i)=>i%2===0&&x*w.scale>600+width).length;
+    assert.equal(farSide>0,width===8);
+    assert.equal(w.count,count);
+    assert.equal(w.diagnostics().solidHits,0);
+  }
+});

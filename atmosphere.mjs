@@ -1,4 +1,4 @@
-import {W,H,clamp,seeded} from './physics.mjs?v=39';
+import {W,H,clamp,seeded} from './physics.mjs?v=58';
 
 const CELL=6,NX=Math.ceil(W/CELL),NY=Math.ceil(H/CELL),SIZE=NX*NY,DT=1/30;
 const field=()=>new Float32Array(SIZE);
@@ -155,6 +155,14 @@ export class Atmosphere {
       const x=f.x/CELL-.5,y=this.openY(x,(f.y-6)/CELL);
       const remaining=f.life/f.max,strength=.28*remaining;
       air.deposit(x+(r()-.5)*.85,y,strength,.095*remaining,this.wind*.075,-.75,1.6);
+    }
+    for(const t of arena.tanks??[]){
+      if(t.kind!=='tank'||!t.hp||t.broken||t.submerged||t.carriedBy!=null||!(t.engineExhaust>.015))continue;
+      const x=(t.x-t.facing*9)/CELL-.5;
+      const y=this.openY(x,((t.rideY??t.y)-10)/CELL-.5);
+      const exhaust=t.engineExhaust;
+      air.deposit(x+(r()-.5)*.8,y,.72*exhaust,.13*exhaust,
+        this.wind*.075-t.facing*.22,-.85*exhaust,1.55+exhaust*.6);
     }
     for(const e of arena.evaporators??[]){
       if(e.steam<.025)continue;

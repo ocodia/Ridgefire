@@ -167,6 +167,12 @@ fieldset[hidden]{display:none!important}
 #settings summary svg{width:16px;height:16px;color:var(--muted)}
 #settings[open] summary,#settings summary:hover{border-color:#547181}
 .settings-panel{position:absolute;inset-inline-end:0;bottom:calc(100% + 8px);min-width:148px;display:grid;gap:4px;padding:5px;background:#101c29;border:1px solid #384d5e;border-radius:8px;box-shadow:0 8px 22px #050912b0}
+.settings-panel{max-height:min(75dvh,510px);overflow:auto}
+.weather-tools{display:grid;grid-template-columns:1fr;gap:4px;padding:7px;margin:3px 0;border:1px solid var(--line);border-radius:6px;font-size:12px}
+.weather-tools legend{padding:0 4px;color:#b3dcee}
+.weather-tools select{min-height:32px;padding:4px;margin-bottom:4px;font-size:inherit}
+.weather-tools output{float:right;color:#b3dcee}
+.weather-tools input{width:100%;margin:0}
 .settings-panel button{text-align:start;padding-inline:10px}
 .settings-panel button:hover{border-color:#547181}
 .turn-setting{padding-inline:8px;white-space:nowrap}
@@ -178,6 +184,11 @@ fieldset[hidden]{display:none!important}
 #gpuScene{position:absolute;inset:0;pointer-events:none}
 #gpuScene[hidden]{display:none}
 #field{position:relative}
+#groundInfo{position:absolute;bottom:8px;left:8px;display:flex;align-items:center;gap:8px;color:#f6eee0;background:#101826f5;border:1px solid #536070;border-radius:5px;padding:6px 9px;pointer-events:none;font-size:12px;font-variant-numeric:tabular-nums}
+#groundInfo[hidden]{display:none}
+#groundInfo b{border-left:8px solid var(--sample);padding-left:6px}
+#groundInfo span{color:#acdcfc}
+#groundInfo meter{flex:none;width:46px;color:#60cafa;height:7px}
 #perf{position:absolute;z-index:1;inset:6px auto auto 8px;background:#101c29e8;border:1px solid #384d5e;border-radius:5px;padding:5px 7px;color:#cfebed;font-size:11px;pointer-events:none;font-variant-numeric:tabular-nums}
 @media(max-width:600px){#perf{top:41px;left:7px;font-size:10px}}
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Vapour,vapourGrid} from '../atmosphere.mjs';
+import {Atmosphere,Vapour,vapourGrid} from '../atmosphere.mjs';
 const {width:w,height:h,dt}=vapourGrid;
 function centre(air){
   let sum=0,x=0,y=0;
@@ -22,4 +22,23 @@ test('a solid wall blocks density rather than letting the field leak through',()
   for(let i=0;i<50;i++){air.deposit(78,55,.2,.2,3,0,2);air.step(7,i*dt);}
   assert.ok(centre(air).sum>0);
   for(let y=0;y<h;y++)for(let x=80;x<w;x++)assert.equal(air.d[y*w+x],0);
+});
+
+
+test('tank exhaust enters the shared airflow with crater smoke and evaporator vapour',()=>{
+  const deposits=[];
+  const air={sync(){},isSolid(){return false;},step(){},deposit(...input){deposits.push(input);}};
+  const atmosphere=new Atmosphere(42,0,air);
+  const tank={kind:'tank',hp:15,x:600,y:380,facing:1,engineExhaust:.9};
+  const arena={wind:0,tanks:[tank],flashes:[],shots:[],
+    craterEmbers:[{x:900,y:380,life:1,max:1}],evaporators:[{x:1200,vent:360,steam:.5}]};
+  atmosphere.step(arena);
+  assert.equal(deposits.length,4);
+  assert.ok(deposits[1][0]<tank.x/6&&deposits[1][1]<tank.y/6);
+  assert.ok(deposits[1][2]>deposits[0][2]);
+  assert.ok(deposits[1][4]<0&&deposits[1][5]<0);
+  deposits.length=0;
+  tank.submerged=true;
+  atmosphere.step(arena);
+  assert.equal(deposits.length,3);
 });

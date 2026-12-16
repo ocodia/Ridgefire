@@ -10,8 +10,8 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
-<link rel="stylesheet" href="./style.css?v=39">
-<script type="module" src="./game.mjs?v=39"></script>
+<link rel="stylesheet" href="./style.css?v=58">
+<script type="module" src="./game.mjs?v=58"></script>
 </head>
 <body>
 <main>
@@ -23,6 +23,7 @@
     </div>
     <div class="display"><canvas id="gpuScene" width="1104" height="512" aria-hidden="true" hidden></canvas><canvas id="field" tabindex="-1" width="1104" height="512" role="img" aria-label="Side-on battlefield with two squads, waterways, a bridge and buildings"></canvas>
     <output id="perf" aria-live="off" aria-label="Performance">Starting experiment…</output>
+    <output id="groundInfo" hidden aria-live="off"><b></b><span></span><meter min="0" max="100" aria-label="Ground saturation"></meter></output>
     <div class="camera" role="group" aria-label="Battlefield camera">
       <label for="pan">MAP</label><input id="pan" type="range" min="0" aria-label="Pan battlefield">
       <button id="focusUnit" type="button" title="Follow the selected unit">Focus unit</button>
@@ -100,7 +101,8 @@
       </div>
     </div>
     <div class="actions" aria-label="Display and game controls">
-      <button id="shaftLadder" type="button" aria-keyshortcuts="H" hidden>LADDER</button>
+      <button data-ladder-direction="-1" type="button" aria-keyshortcuts="H" title="Build ladder up (H)" hidden>LADDER ↑</button>
+      <button data-ladder-direction="1" type="button" aria-keyshortcuts="Shift+H" title="Dig and build ladder down (Shift+H)" hidden>LADDER ↓</button>
       <button id="evaporator" type="button" aria-keyshortcuts="V" hidden>EVAP ×8</button>
       <button id="strikeMode" type="button" title="Air support (R)" aria-keyshortcuts="R" aria-pressed="false" hidden>AIR ×2</button>
       <button id="keyboardHelp" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
@@ -110,6 +112,17 @@
           <label class="turn-setting" for="turnLength">Turn time (seconds)</label>
           <input id="turnLength" type="number" min="10" max="120" step="1" value="30" inputmode="numeric" aria-describedby="turnLengthHint">
           <small class="turn-setting" id="turnLengthHint">10–120s · applies next turn</small>
+          <fieldset class="weather-tools">
+            <legend>Developer · Weather</legend>
+            <label for="rainMode">Rain</label>
+            <select id="rainMode">
+              <option value="auto">Natural cycle</option>
+              <option value="storm">Continuous storm</option>
+              <option value="dry">Clear skies</option>
+            </select>
+            <label for="rainSeverity">Storm severity <output id="rainSeverityValue" for="rainSeverity">1×</output></label>
+            <input id="rainSeverity" type="range" min="0.5" max="4" step="0.5" value="1">
+          </fieldset>
           <button id="reset" type="button">New map</button>
           <button id="reloadGame" type="button" aria-describedby="reloadGameStatus">Reload latest build</button>
           <small id="reloadGameStatus" role="status" hidden></small>
@@ -125,7 +138,7 @@
       <dt>1–9 / Enter</dt><dd>Pick a squad unit / Start turn</dd>
       <dt>A D / ← →</dt><dd>Walk, drive or fly sideways</dd>
       <dt>E / B / F / T</dt><dd>Infantry: choose Excavate, Build, Fill or Fire. Hold Space to use the shovel in Excavate or spray soil in Fill.</dd>
-      <dt>H</dt><dd>Build mode: place or extend a ladder in a clear shaft.</dd>
+      <dt>H / Shift+H</dt><dd>Build mode. Extend a ladder up or dig and extend it down.</dd>
       <dt>V</dt><dd>Infantry: place a persistent evaporator at your feet. Eight per team.</dd>
       <dt>W / S</dt><dd>Aim up / down. Near a ladder, W climbs up. In Excavate, W/S angle the cut. Helicopter: rise / descend.</dd>
       <dt>Enter</dt><dd>Jump during the turn where the unit can hop, including at the water surface.</dd>

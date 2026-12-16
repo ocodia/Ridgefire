@@ -19,7 +19,7 @@ test('the same nearby blast throws infantry much farther than a tank and only su
     victim.x=500;victim.y=398;victim.hp=1;
     a.blast(500,y0-(u.kind==='tank'?4:8)-23,'he');
     assert.ok(u.hp>0&&u.air&&u.dropVx>0&&u.vy<0);
-    assert.equal(victim.hp,0);assert.equal(victim.dropVx,undefined);
+    assert.equal(victim.hp,0);assert.ok(victim.dropVx==null);
     let top=u.y;
     for(let k=0;k<150;k++){a.step(dt);top=Math.min(top,u.y);}
     assert.ok(u.x>524);assert.equal(u.blastAir,false);
@@ -111,9 +111,13 @@ test('a side with only dazed survivors skips that turn without losing',()=>{
 });
 test('lethal blast hits burst into debris immediately and never start recovery',()=>{
   const a=setup(),u=a.team(0)[2];u.x=1080;u.hp=1;
+  u.dazed=2;u.dazedThrough=1;
+  const position=[u.x,u.y];
   a.blast(1100,u.y-8,'he');
   assert.equal(u.hp,0);
   assert.ok(u.broken&&!u.dazed&&!u.blastAir);
+  assert.equal(u.dazedThrough,null);
+  assert.deepEqual([u.x,u.y],position);
   assert.ok(a.wreck.some(f=>f.unit===u.id));
   assert.ok(a.splatter.length>=26);
   assert.equal(a.flashes.length,1);

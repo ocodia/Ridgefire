@@ -24,3 +24,23 @@ test('a surviving tank sheds its own chips, without becoming a wreck',()=>{
   for(let i=0;i<320;i++)a.updateChips(1/120);
   assert.equal(a.chips.length,0);
 });
+
+
+test('a forced storm starts immediately and severity increases physical rainfall',()=>{
+  const measure=severity=>{
+    const rain=new Rain(42);
+    const arena=new Arena(42,{water:false});
+    let supplied=0;
+    arena.water.addRain=drops=>{supplied+=drops.length;};
+    rain.setOverride('storm',severity);
+    for(let i=0;i<240;i++)rain.step(arena,1/60);
+    assert.equal(rain.rate,severity);
+    rain.setOverride('dry',severity);
+    for(let i=0;i<160;i++)rain.step(arena,1/60);
+    assert.equal(rain.rate,0);
+    assert.equal(rain.drops.length,0);
+    return supplied;
+  };
+  const normal=measure(1),heavy=measure(4);
+  assert.ok(normal>0&&heavy>normal*3);
+});

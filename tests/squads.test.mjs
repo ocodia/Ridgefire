@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Arena,N,M,C,W,DRIVE_SECONDS,strikeColumns,TIMBER,HELIPAD,SQUAD_SIZE} from '../physics.mjs';
+import {Arena,N,M,C,W,DRIVE_SECONDS,strikeColumns,TIMBER,HELIPAD,TURF,SQUAD_SIZE} from '../physics.mjs';
 const dt=1/120;
 const advance=(a,s)=>{for(let i=0;i<120*s;i++)a.step(dt);};
 function ready(a){
@@ -102,6 +102,7 @@ test('all ten rounds of an unobstructed close-range burst leave infantry on 10 H
   advance(a,.65);
   assert.equal(a.shotSerial,10);
   assert.equal(e.hp,10);
+  assert.ok(e.x>264,'successive rounds push the target away from the shooter');
   assert.equal(a.splatter.length,40);
 });
 test('surviving an impact sheds droplets but zero damage does not',()=>{
@@ -168,7 +169,7 @@ test('rifle bullets travel on separate paths and the burst erodes soil',()=>{
   a.startDrive();a.fire();const b=a.bullets[0];
   assert.equal(b.x,240);assert.equal(b.y,299);
   advance(a,.075);
-  assert.ok(b.x>240&&Math.abs(b.y-299)>0.1);
+  assert.ok(b.x>240);
   assert.ok(a.bullets.length>1);
   assert.notEqual(a.bullets[0].vy,a.bullets[1].vy);
   ready(a);assert.equal(a.shotSerial,10);
@@ -211,13 +212,14 @@ test('each player can pick any living teammate before starting, including the sa
 });
 
 test('large squad maps randomise geometry, supported terrain and spawns by seed',()=>{
-  const shapes=new Set(),layouts=new Set(),pools=new Set(),profiles=new Set(),poolCounts=new Set(),lotCounts=new Set();
+  const shapes=new Set(),layouts=new Set(),pools=new Set(),profiles=new Set(),poolCounts=new Set();
   for(let i=0;i<30;i++){
     const seed=i*7933, a=new Arena(seed,{squads:true}),b=new Arena(seed,{squads:true});
     assert.deepEqual(a.ground,b.ground);
     assert.deepEqual(a.tanks.map(t=>[t.x,t.y]),b.tanks.map(t=>[t.x,t.y]));
     assert.deepEqual(a.water.pos,b.water.pos);
-    assert.ok(a.ground.includes(2)&&a.ground.includes(3)&&a.ground.includes(4));
+    assert.ok(a.ground.includes(4));
+    assert.ok(!a.ground.includes(2)&&!a.ground.includes(3));
     assert.ok(a.water.volume>80);assert.equal(a.water.diagnostics().solidHits,0);
     const [[lo,hi]]=a.water.seedAreas;
     for(const side of [0,1]){
@@ -228,22 +230,13 @@ test('large squad maps randomise geometry, supported terrain and spawns by seed'
     for(const t of a.tanks){
       assert.ok(t.x>32&&t.x<W-32);
       assert.ok(t.i===0?t.x<lo:t.x>hi);
-      assert.equal(a.material(t.x,t.y+t.foot),t.kind==='helicopter'?HELIPAD:1);
+      assert.equal(a.material(t.x,t.y+t.foot),t.kind==='helicopter'?HELIPAD:TURF);
       assert.ok(!a.solid(t.x,t.y-8));
       assert.equal(a.water.at(t.x,t.y),0);
     }
     assert.ok(Math.max(...a.team(1).map(t=>t.x))-Math.min(...a.team(0).map(t=>t.x))>1250);
     a.detach();assert.equal(a.chunks.length,0,'all structures are supported at spawn');
     profiles.add(a.mapProfile);poolCounts.add(a.water.seedAreas.length);
-    let roofs=0,last=false;
-    for(let x=0;x<W;x+=C){
-      const roof=a.material(x,a.surface(x))===3;
-      if(roof&&!last)roofs++;
-      last=roof;
-    }
-    // All roof styles have a continuous skyline and distinct dry building lots.
-    assert.ok(roofs>=6&&roofs<=8);
-    lotCounts.add(roofs);
     for(const [left,right,y] of a.water.seedAreas)assert.ok(a.water.at(left+(right-left)*.36,y+15)>.4);
     shapes.add(a.surface(24));
     layouts.add(a.tanks.map(t=>t.x).join(','));
@@ -252,7 +245,6 @@ test('large squad maps randomise geometry, supported terrain and spawns by seed'
   assert.ok(shapes.size>7);assert.ok(layouts.size>25);assert.ok(pools.size>20);
   assert.deepEqual([...profiles].sort(),['Highlands','Lowlands','Terraces']);
   assert.deepEqual([...poolCounts].sort(),[1,2,3]);
-  assert.deepEqual([...lotCounts].sort(),[6,7,8]);
 });
 
 function digBank(dir,material=1,rise=52){

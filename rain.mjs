@@ -1,4 +1,4 @@
-import {W,H,clamp,seeded} from './physics.mjs?v=39';
+import {W,H,clamp,seeded} from './physics.mjs?v=58';
 
 const fade=x=>{const t=clamp(x,0,1);return t*t*(3-2*t);};
 // Showers build, pass and clear. Only a sample of the visible drops is a
@@ -6,9 +6,14 @@ const fade=x=>{const t=clamp(x,0,1);return t*t*(3-2*t);};
 export class Rain {
   constructor(seed){
     const r=this.r=seeded(seed^0x6bb9b2);
+    this.mode='auto';this.severity=1;
     this.time=0;this.next=2.5;this.started=-Infinity;this.duration=12+r()*5;
     this.center=W*(.47+(r()-.5)*.22);this.wind=0;this.rate=0;this.credit=0;
     this.drops=[];this.rings=[];this.inflow=[];this.batch=0;this.massCredit=0;
+  }
+  setOverride(mode,severity){
+    this.mode=mode;
+    this.severity=Number.isFinite(severity)?clamp(severity,.5,4):1;
   }
   step(arena,dt){
     this.time+=dt;this.wind+=(arena.wind-this.wind)*(1-Math.exp(-dt*1.6));
@@ -18,13 +23,17 @@ export class Rain {
       this.next=this.time+this.duration+11+this.r()*15;
     }
     const age=this.time-this.started,r=this.r;
-    this.rate=fade(age/2.6)*fade((this.duration-age)/4);
-    this.credit+=this.rate*245*dt;
+    const naturalRate=fade(age/2.6)*fade((this.duration-age)/4);
+    this.rate=this.mode==='storm'?this.severity:this.mode==='dry'?0:naturalRate*this.severity;
+    const storm=this.mode==='storm',core=storm?W*.5:this.center+this.wind*age*1.9;
+    // Cap visible droplets independently from the actual volume of rain.
+    const visualRate=Math.min(this.rate,1.35);
+    this.credit+=visualRate*245*dt;
     while(this.credit>=1){
       this.credit--;
       if(this.drops.length>=320)break;
-      const x=this.center+(r()-.5)*W*1.12+this.wind*age*1.9;
-      this.drops.push({x,y:-8-r()*35,vx:this.wind*14,vy:335+r()*220,shade:.16+r()*.32});
+      const x=core+(r()-.5)*W*1.12;
+      this.drops.push({x,y:-8-r()*35,vx:this.wind*14,vy:335+r()*220,shade:.16+r()*.32,mass:this.rate/visualRate});
     }
     let live=0;
     for(const d of this.drops){
@@ -38,9 +47,10 @@ export class Rain {
         const wet=arena.water.at(x,y)>.35;
         if(!wet&&!arena.solid(x,y))continue;
         hit=true;
+        if(!wet)arena.water.rainHit(x,y,d.mass);
         if(r()<.24&&this.rings.length<100)this.rings.push({x,y:y-1,wet,age:0});
-        this.massCredit+=.115;
-        if(this.massCredit>=1){this.massCredit-=1;this.inflow.push({x,y});}
+        this.massCredit+=.115*d.mass;
+        while(this.massCredit>=1){this.massCredit-=1;this.inflow.push({x,y});}
         break;
       }
       if(!hit&&d.y+dy<H&&d.x+dx>-150&&d.x+dx<W+150){
@@ -58,7 +68,7 @@ export class Rain {
     }
   }
   at(x){
-    const core=this.center+this.wind*(this.time-this.started)*1.9;
+    const core=this.mode==='storm'?W*.5:this.center+this.wind*(this.time-this.started)*1.9;
     if(!this.rate)return 0;
     return this.rate*(1-fade((Math.abs(x-core)/W-.48)/.09));
   }

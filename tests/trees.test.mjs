@@ -66,3 +66,20 @@ test('a passing fire drop can light a canopy and still reaches the ground',()=>{
   assert.ok(a.treeFires.size>0);
   assert.ok(a.airImpacts.some(p=>p.y>=tree.y));
 });
+
+test('wind rustles foliage and sheds drifting leaves while calm trees stay still',()=>{
+  const {a}=scene();
+  const tree=a.trees[0],leaf=tree.cells[1];
+  a.updateWind=()=>{};
+  a.wind=0;
+  tick(a,240);
+  assert.equal(a.leafOffset(leaf),0);
+  assert.equal(a.leaves.length,0);
+  a.wind=7;
+  tick(a,300);
+  assert.ok(a.leafOffset(leaf)>0);
+  assert.ok(a.leaves.length>0);
+  const debris=a.leaves[0],x=debris.x;
+  tick(a,8);
+  assert.ok(debris.x>x||debris.fallen);
+});
